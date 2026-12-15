@@ -126,7 +126,7 @@ GitHub <b>Issues</b> sekmesinden gördüğünüz hatalı satırı veya ekran gö
 Harici hiçbir Rust paketi (crate) gerektirmez — yalnızca Rust (`x86_64-pc-windows-msvc`):
 
 ```powershell
-git clone https://github.com/OWNER/gta-6-turkce-yama.git
+git clone https://github.com/vicdum/gta-6-turkce-yama.git
 cd gta-6-turkce-yama
 cargo build --release
 ```
