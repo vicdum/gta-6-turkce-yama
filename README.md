@@ -1,3 +1,5 @@
+![GTA VI Türkçe Yama](assets/banner.png)
+
 # GTA 6 Türkçe Yama — Grand Theft Auto VI Türkçe Altyazı & Menü Yaması
 
 [![Durum](https://img.shields.io/badge/Durum-%25100%20Tamamlandı%20(v1.0.0)-brightgreen?style=flat-square)](../../releases/latest)
