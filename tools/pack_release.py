@@ -72,6 +72,8 @@ def unescape_tsv(s: str) -> str:
 
 def classify_priority(name: str) -> int:
     low = name.lower()
+    if low.startswith("qa_fixes"):
+        return 8
     if low.startswith("custom"):
         return 7
     if low.startswith("pause_menu"):
@@ -85,6 +87,37 @@ def classify_priority(name: str) -> int:
     if low.startswith("stage2"):
         return 2
     return 3
+
+
+def tr_upper(text: str) -> str:
+    """Turkish-aware uppercase that preserves RAGE ~...~ tags."""
+    out = []
+    pos = 0
+    for m in RAGE_TAG_RX.finditer(text):
+        seg = text[pos : m.start()]
+        out.append(seg.replace("i", "İ").replace("ı", "I").upper())
+        out.append(m.group(0))
+        pos = m.end()
+    seg = text[pos:]
+    out.append(seg.replace("i", "İ").replace("ı", "I").upper())
+    return "".join(out)
+
+
+def fix_turkish_caps(en: str, tr: str) -> str:
+    """Fix Turkish uppercase 'I' issues in ALL-CAPS English strings or mixed ALL-CAPS Turkish words."""
+    en_no_tags = RAGE_TAG_RX.sub("", en)
+    en_letters = [c for c in en_no_tags if c.isalpha()]
+    if len(en_letters) >= 3 and len(en) <= 35 and all(c.isupper() for c in en_letters):
+        return tr_upper(tr)
+    # Fix any stray lowercase 'ı' embedded inside an already ALL-CAPS Turkish word (e.g. KALDıR -> KALDIR)
+    if "ı" in tr:
+        def fix_word(m):
+            w = m.group(0)
+            if sum(1 for c in w if c.isupper()) >= 2:
+                return w.replace("ı", "I")
+            return w
+        tr = re.sub(r"[A-Za-zÇĞİÖŞÜçğıöşü]+", fix_word, tr)
+    return tr
 
 
 def load_pairs_from_bytes(name: str, raw: bytes):
@@ -103,13 +136,14 @@ def load_pairs_from_bytes(name: str, raw: bytes):
         obj = json.loads(raw.decode("utf-8-sig"))
         tr_dict = obj.get("translations", obj)
         for k, v in tr_dict.items():
-            if isinstance(k, str) and isinstance(v, str) and not k.startswith("_") and k and v and k != v:
+            if isinstance(k, str) and isinstance(v, str) and not k.startswith("_") and k and v:
                 pairs.append((k, v))
     return pairs
 
 
 def collect_sources(paths):
     sources = []  # (priority, name, [(en, tr), ...])
+    seen = set()
     for p_str in paths:
         p = Path(p_str)
         if not p.exists():
@@ -127,9 +161,17 @@ def collect_sources(paths):
         elif p.is_dir():
             for child in sorted(p.iterdir()):
                 if child.is_file() and child.suffix.lower() in (".tsv", ".json"):
+                    rp = child.resolve()
+                    if rp in seen:
+                        continue
+                    seen.add(rp)
                     pairs = load_pairs_from_bytes(child.name, child.read_bytes())
                     sources.append((classify_priority(child.name), child.name, pairs))
         else:
+            rp = p.resolve()
+            if rp in seen:
+                continue
+            seen.add(rp)
             pairs = load_pairs_from_bytes(p.name, p.read_bytes())
             sources.append((classify_priority(p.name), p.name, pairs))
 
@@ -154,6 +196,7 @@ def main():
             game_dir / "turkish_menu_test" / "settings_full_tr.json",
             game_dir / "turkish_menu_test" / "pause_menu_tr.json",
             game_dir / "turkish_menu_test" / "menu_tr_test.json",
+            game_dir / "turkish_menu_test" / "qa_fixes_tr.json",
         ]
         inputs.extend(str(c) for c in candidates if c.exists())
 
@@ -169,18 +212,29 @@ def main():
 
     for prio, name, pairs in sources:
         added = 0
+        removed = 0
         for en, tr in pairs:
             if sorted(RAGE_TAG_RX.findall(en)) != sorted(RAGE_TAG_RX.findall(tr)):
                 skipped_bad_tags += 1
                 continue
+            tr = fix_turkish_caps(en, tr)
             h = fnv1a_64(en.encode("utf-8"))
             if h in hash_to_en and hash_to_en[h] != en:
                 collisions += 1
                 continue
+            if en == tr:
+                # High-priority identity override (e.g. WhatUp -> WhatUp, ~COLOR_WHITE~Min~s~ -> ~COLOR_WHITE~Min~s~):
+                # remove any lower-priority mistranslation so the game keeps the original English string cleanly!
+                if h in hash_to_tr:
+                    del hash_to_tr[h]
+                    del hash_to_en[h]
+                    removed += 1
+                continue
             hash_to_en[h] = en
             hash_to_tr[h] = tr.encode("utf-8")
             added += 1
-        print(f"  [prio={prio}] {name:30s} -> {added:7,} entries")
+        note = f" ({removed} reverted to original)" if removed else ""
+        print(f"  [prio={prio}] {name:30s} -> {added:7,} entries{note}")
 
     print(f"\nMerged unique hashes: {len(hash_to_tr):,} | skipped tag mismatches: {skipped_bad_tags} | hash collisions: {collisions}")
 

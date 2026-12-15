@@ -2,8 +2,8 @@
 
 # GTA 6 Türkçe Yama — Grand Theft Auto VI Türkçe Altyazı & Menü Yaması
 
-[![Durum](https://img.shields.io/badge/Durum-%25100%20Tamamlandı%20(v1.0.1)-brightgreen?style=flat-square)](../../releases/latest)
-[![Sürüm](https://img.shields.io/badge/Yükleyici-v3.1%20(Tek%20DLL%20%E2%80%A2%20Saf%20Rust)-orange?style=flat-square)](../../releases/latest)
+[![Durum](https://img.shields.io/badge/Durum-%25100%20Tamamlandı%20(v1.0.2)-brightgreen?style=flat-square)](../../releases/latest)
+[![Sürüm](https://img.shields.io/badge/Yükleyici-v3.2%20(Tek%20DLL%20%E2%80%A2%20Saf%20Rust)-orange?style=flat-square)](../../releases/latest)
 [![Çeviri](https://img.shields.io/badge/Çeviri-448.961%20Benzersiz%20Satır%20(47%20ms)-informational?style=flat-square)](#çeviri-ilerleme-durumu)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-blue?style=flat-square)](#hızlı-kurulum-her-başlatıcı-için)
 [![Başlatıcılar](https://img.shields.io/badge/Uyumlu-PortWatch%20%E2%80%A2%20VODKA%20%E2%80%A2%20LARP%20%E2%80%A2%20VIctory%20%E2%80%A2%20ViceHook-6f42c1?style=flat-square)](#hızlı-kurulum-her-başlatıcı-için)
@@ -24,9 +24,9 @@
 | **Aşama 1 — Arayüz & Sistem (`stage1_ui`)** | Tüm HUD, Görev Hedefleri, İpuçları, Silah/Araç/Eşya Açıklamaları, Telefon Uygulamaları | **23.436** | ✅ **%100 Tamamlandı** |
 | **Aşama 2 — Ana Hikaye (`stage2_story`)** | Hikaye Modu Görev Diyalogları & Ara Sahne Altyazıları (Jason & Lucia) | **200.089** | ✅ **%100 Tamamlandı** |
 | **Aşama 3 — Açık Dünya (`stage3_world`)** | NPC Diyalogları, VCPD Polis Telsizi, Sosyal Medya (WAiNK) & Mini Oyunlar | **224.619** | ✅ **%100 Tamamlandı** |
-| **GENEL TOPLAM (`v1.0.1`)** | **Tüm Oyun (~575.000+ toplam oyun girdisi)** | **448.961** | ✅ **%100 YAYINDA** |
+| **GENEL TOPLAM (`v1.0.2`)** | **Tüm Oyun (~575.000+ toplam oyun girdisi)** | **449.000+** | ✅ **%100 YAYINDA** |
 
-> **`v1.0.1` Tek-Dosya & PortWatch Otomatik Kurulum Sürümü Yayında!** Tüm **448.961** benzersiz çeviri doğrudan tek bir **`gta6_tr.dll`** dosyasına gömülüdür (indirme paketi: `~13 MB` ZIP, `0` etiket hatası, `0` hash çakışması) ve PortWatch / AmericasLauncher üzerinden tek tıkla otomatik kurulur!
+> **`v1.0.2` Topluluk QA Düzeltmeleri + Hızlı Telefon/Ara Sahne Tarayıcısı (`v3.2`) Yayında!** Tüm **449.000+** benzersiz çeviri doğrudan tek bir **`gta6_tr.dll`** dosyasına gömülüdür (indirme paketi: `~13 MB` ZIP, `0` etiket hatası, `0` hash çakışması) ve PortWatch / AmericasLauncher üzerinden tek tıkla otomatik kurulur!
 
 ---
 

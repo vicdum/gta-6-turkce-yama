@@ -748,15 +748,16 @@ fn scan_process_once(
     proc_h: *mut c_void,
     table: &TranslationTable,
     tracked: &mut HashMap<usize, Prd0Sig>,
-    buf: &mut [u8],
+    buf: &mut [u64],
     log: &Logger,
 ) -> (usize, usize) {
     let mut addr: usize = 0x10000;
     let max_addr: usize = 0x7FFF_FFFF_0000;
     let mut mbi = MEMORY_BASIC_INFORMATION::default();
     let mbi_size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+    let buf_bytes_len = buf.len() * 8;
     let buf_start = buf.as_ptr() as usize;
-    let buf_end = buf_start + buf.len();
+    let buf_end = buf_start + buf_bytes_len;
 
     let mut new_prd0 = 0usize;
     let mut total_patched = 0usize;
@@ -775,15 +776,17 @@ fn scan_process_once(
         {
             let mut offset = 0usize;
             while offset < mbi.RegionSize {
-                let to_read = (mbi.RegionSize - offset).min(buf.len());
+                let to_read = (mbi.RegionSize - offset).min(buf_bytes_len);
+                let qwords = to_read / 8;
                 let cur_addr = mbi.BaseAddress + offset;
-                if read_mem(proc_h, cur_addr, &mut buf[..to_read]) {
-                    let mut pos = 0usize;
-                    while pos + 8 <= to_read {
-                        if read_u64(buf, pos) == PRD0_MAGIC_AND_VER {
-                            let match_addr = cur_addr + pos;
+                let byte_slice = unsafe {
+                    std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, qwords * 8)
+                };
+                if qwords > 0 && read_mem(proc_h, cur_addr, byte_slice) {
+                    for (qi, &val) in buf[..qwords].iter().enumerate() {
+                        if val == PRD0_MAGIC_AND_VER {
+                            let match_addr = cur_addr + qi * 8;
                             if match_addr >= buf_start && match_addr < buf_end {
-                                pos += 8;
                                 continue;
                             }
                             if match_addr >= mbi.BaseAddress + 0x10 {
@@ -798,7 +801,6 @@ fn scan_process_once(
                                 }
                             }
                         }
-                        pos += 8;
                     }
                 }
                 offset += to_read;
@@ -814,11 +816,31 @@ fn scan_process_once(
     (new_prd0, total_patched)
 }
 
+fn recheck_tracked_slots(
+    proc_h: *mut c_void,
+    table: &TranslationTable,
+    tracked: &mut HashMap<usize, Prd0Sig>,
+    log: &Logger,
+) -> (usize, usize) {
+    let bases: Vec<usize> = tracked.keys().copied().collect();
+    let mut updated = 0usize;
+    let mut total_patched = 0usize;
+    for base in bases {
+        if let Some((is_new, n)) = try_patch_live_prd0(proc_h, base, table, tracked, log) {
+            if is_new && n > 0 {
+                updated += 1;
+                total_patched += n;
+            }
+        }
+    }
+    (updated, total_patched)
+}
+
 unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
     let dir = get_dll_dir();
     let log = Logger::new(&dir);
     log.log("========================================");
-    log.log("gta6_tr v3.1.0 loaded!");
+    log.log("gta6_tr v3.2.0 loaded!");
     log.log(&format!("[INFO] Mod directory: {}", dir.display()));
 
     let table = TranslationTable::load(&dir, &log);
@@ -829,36 +851,50 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
 
     let proc_h = GetCurrentProcess();
     let mut tracked: HashMap<usize, Prd0Sig> = HashMap::new();
-    let mut scan_buf = vec![0u8; 4 * 1024 * 1024];
+    let mut scan_buf = vec![0u64; 512 * 1024]; // 4 MB aligned u64 scan buffer
 
     let fast_test = std::env::var("GTA6_TR_FAST_SCAN").is_ok();
     if !fast_test {
-        Sleep(2000);
+        Sleep(500);
     }
 
     let mut pass = 0u32;
+    let mut tick = 0u32;
     loop {
-        pass += 1;
-        let (found, patched) =
-            scan_process_once(proc_h, &table, &mut tracked, &mut scan_buf, &log);
-        if found > 0 || pass == 1 {
-            log.log(&format!(
-                "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}",
-                pass,
-                found,
-                patched,
-                tracked.len()
-            ));
+        if fast_test || tick % 4 == 0 {
+            pass += 1;
+            let (found, patched) =
+                scan_process_once(proc_h, &table, &mut tracked, &mut scan_buf, &log);
+            if found > 0 || pass == 1 {
+                log.log(&format!(
+                    "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}",
+                    pass,
+                    found,
+                    patched,
+                    tracked.len()
+                ));
+            }
+            if fast_test {
+                if pass >= 2 {
+                    break;
+                }
+                Sleep(400);
+                continue;
+            }
+        } else {
+            let (updated, patched) = recheck_tracked_slots(proc_h, &table, &mut tracked, &log);
+            if updated > 0 {
+                log.log(&format!(
+                    "[FAST-RECHECK] reused PRD0s={}, patched={}, tracked={}",
+                    updated,
+                    patched,
+                    tracked.len()
+                ));
+            }
         }
 
-        if fast_test {
-            if pass >= 2 {
-                break;
-            }
-            Sleep(600);
-        } else {
-            Sleep(2500);
-        }
+        tick = tick.wrapping_add(1);
+        Sleep(100);
     }
     0
 }
