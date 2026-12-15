@@ -1,0 +1,28 @@
+# Rust build outputs
+/target/
+*.pdb
+*.lib
+*.exp
+*.dll
+*.asi
+
+# Release artifacts (upload to GitHub Releases instead of committing binaries)
+/release/
+
+# Logs & temporary files
+*.log
+__pycache__/
+*.pyc
+
+# NEVER commit copyrighted game assets or raw English source scripts!
+*.rpf
+*.ttpf
+*.exe
+*.xvd
+*.bin
+chunks/
+translated/
+*_orig.bin
+*_tr.tsv
+gta6_chunks.zip
+turkish_mod_pack.zip

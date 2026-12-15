@@ -1,0 +1,17 @@
+[package]
+name = "gta6_tr"
+version = "3.0.0"
+edition = "2021"
+description = "Open-source runtime Turkish localization loader (.dll/.asi) for Grand Theft Auto VI"
+license = "MIT"
+
+[lib]
+name = "gta6_tr"
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
