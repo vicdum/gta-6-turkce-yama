@@ -41,6 +41,9 @@ const TRBIN_MAGIC: &[u8; 4] = b"TRB1";
 const FNV1A_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV1A_PRIME: u64 = 0x0000_0100_0000_01b3;
 
+#[cfg(feature = "embedded-pack")]
+static EMBEDDED_TRBIN: &[u8] = include_bytes!("../release/gta6_tr.trbin");
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct MEMORY_BASIC_INFORMATION {
@@ -372,30 +375,50 @@ impl TranslationTable {
             map.insert(hash, (off, tr_bytes.len() as u32));
         }
 
+        fn parse_trbin_bytes(
+            raw: &[u8],
+            map: &mut HashMap<u64, (usize, u32)>,
+            arena: &mut Vec<u8>,
+        ) -> usize {
+            if raw.len() < 16 || &raw[0..4] != TRBIN_MAGIC {
+                return 0;
+            }
+            let count = read_u32(raw, 8) as usize;
+            map.reserve(count);
+            arena.reserve(raw.len());
+            let mut pos = 16usize;
+            let mut added = 0usize;
+            for _ in 0..count {
+                if pos + 12 > raw.len() {
+                    break;
+                }
+                let h = read_u64(raw, pos);
+                let len = read_u32(raw, pos + 8) as usize;
+                pos += 12;
+                if pos + len > raw.len() {
+                    break;
+                }
+                push_entry(map, arena, h, &raw[pos..pos + len]);
+                pos += len;
+                added += 1;
+            }
+            added
+        }
+
+        #[cfg(feature = "embedded-pack")]
+        {
+            let added = parse_trbin_bytes(EMBEDDED_TRBIN, &mut map, &mut arena);
+            log.log(&format!(
+                "[LOAD] (prio=0) <embedded gta6_tr.trbin> -> {} entries",
+                added
+            ));
+        }
+
         for (prio, lower, path) in &files {
             let mut added = 0usize;
             if lower.ends_with(".trbin") {
                 if let Ok(raw) = fs::read(path) {
-                    if raw.len() >= 16 && &raw[0..4] == TRBIN_MAGIC {
-                        let count = read_u32(&raw, 8) as usize;
-                        map.reserve(count);
-                        arena.reserve(raw.len());
-                        let mut pos = 16usize;
-                        for _ in 0..count {
-                            if pos + 12 > raw.len() {
-                                break;
-                            }
-                            let h = read_u64(&raw, pos);
-                            let len = read_u32(&raw, pos + 8) as usize;
-                            pos += 12;
-                            if pos + len > raw.len() {
-                                break;
-                            }
-                            push_entry(&mut map, &mut arena, h, &raw[pos..pos + len]);
-                            pos += len;
-                            added += 1;
-                        }
-                    }
+                    added = parse_trbin_bytes(&raw, &mut map, &mut arena);
                 }
             } else if lower.ends_with(".tsv") {
                 if let Ok(f) = File::open(path) {
@@ -795,7 +818,7 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
     let dir = get_dll_dir();
     let log = Logger::new(&dir);
     log.log("========================================");
-    log.log("gta6_tr v3.0.0 loaded!");
+    log.log("gta6_tr v3.1.0 loaded!");
     log.log(&format!("[INFO] Mod directory: {}", dir.display()));
 
     let table = TranslationTable::load(&dir, &log);

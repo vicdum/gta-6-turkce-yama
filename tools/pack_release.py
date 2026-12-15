@@ -24,32 +24,25 @@ FNV1A_PRIME = 0x00000100000001B3
 MASK64 = 0xFFFFFFFFFFFFFFFF
 RAGE_TAG_RX = re.compile(r"~[^~]+~")
 
-KURULUM_TXT = """==========================================================
-  GTA VI Türkçe Yama (v3) — Kurulum Rehberi
-==========================================================
+README_MD = """# GTA VI Türkçe Yama (v3.1) — Kurulum Rehberi
 
+## 1. PortWatch / AmericasLauncher ile Otomatik Kurulum (En Kolay)
+PortWatch üzerinden tek tıkla kurduğunuzda `gta6_tr.dll` otomatik olarak seçtiğiniz başlatıcının `mods` klasörüne yerleştirilir.
+
+## 2. Manuel Kurulum (VODKA, LARP, VIctory, ViceHook)
 1. Oyunu kapatın.
-2. Kullandığınız PC uyumluluk katmanının `mods` klasörünü açın:
-   - VODKA / LARP (LarpCity):
-       %LOCALAPPDATA%\\larp\\mods
-       (veya VODKA -> Mods -> Open folder)
-   - VIctory:
-       %LOCALAPPDATA%\\victory\\mods
-   - ViceHook / ASI yükleyici:
-       (Gerekirse gta6_tr.dll adını gta6_tr.asi yapabilirsiniz)
+2. Başlatıcınızın `mods` klasörünü açın:
+   - **VODKA / LARP (LarpCity):** `%LOCALAPPDATA%\\larp\\mods` *(veya VODKA → Mods → Open folder)*
+   - **VIctory:** `%LOCALAPPDATA%\\victory\\mods`
+   - **ViceHook / ASI yükleyici:** Gerekirse `gta6_tr.dll` dosyasının adını `gta6_tr.asi` yapın.
+3. Bu ZIP içindeki **TEK dosyayı** doğrudan `mods` klasörüne atın:
+   - `gta6_tr.dll` *(448.961 satır Türkçe çeviri dosyanın içine gömülüdür, ek dosya gerekmez)*
+4. Başlatıcıda Mods listesini yenileyip `gta6_tr.dll` modunu etkinleştirin ve oyunu başlatın.
 
-3. Bu ZIP içindeki İKİ dosyayı doğrudan `mods` klasörüne atın:
-   - gta6_tr.dll
-   - gta6_tr.trbin
-
-4. Başlatıcıda (VODKA vb.) Mods listesini yenileyip `gta6_tr.dll`
-   modunu etkinleştirin ve oyunu başlatın.
-
-5. Sorun giderme:
-   - Mod çalıştığında aynı klasörde `gta6_tr.log` oluşturur.
-   - Orijinal oyun dosyalarınız (.rpf) HİÇ DEĞİŞTİRİLMEZ.
-   - Modu kapattığınızda oyun anında orijinal haline döner.
-==========================================================
+## 3. Sorun Giderme & Özelleştirme
+- Mod çalıştığında aynı klasörde `gta6_tr.log` oluşturur.
+- Orijinal oyun dosyalarınız (`.rpf` / `.exe`) **hiç değiştirilmez**.
+- Kendi özel çeviri düzeltmelerinizi eklemek için aynı klasöre `custom_tr.json` bırakabilirsiniz.
 """
 
 
@@ -216,14 +209,18 @@ def main():
     if dll_path:
         if dll_path != out_dir / "gta6_tr.dll":
             shutil.copy2(dll_path, out_dir / "gta6_tr.dll")
+        dll_size = (out_dir / "gta6_tr.dll").stat().st_size
+        is_standalone = dll_size > 1_000_000
         zip_path = out_dir / "GTA6-Turkce-Yama.zip"
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
             zf.write(out_dir / "gta6_tr.dll", "gta6_tr.dll")
-            zf.write(trbin_path, "gta6_tr.trbin")
-            zf.writestr("KURULUM.txt", KURULUM_TXT)
-        print(f"Packaged GitHub Release ZIP -> {zip_path} ({zip_path.stat().st_size / (1024 * 1024):.2f} MB)")
+            if not is_standalone:
+                zf.write(trbin_path, "gta6_tr.trbin")
+            zf.writestr("README.md", README_MD)
+        mode_note = "standalone single-DLL (PortWatch auto-install ready!)" if is_standalone else "split DLL + .trbin"
+        print(f"Packaged GitHub Release ZIP -> {zip_path} ({zip_path.stat().st_size / (1024 * 1024):.2f} MB, {mode_note})")
     else:
-        print("[INFO] gta6_tr.dll henuz derlenmemis; 'cargo build --release' sonrasi tekrar calistirin.")
+        print("[INFO] gta6_tr.dll henuz derlenmemis; 'cargo build --release --features embedded-pack' sonrasi tekrar calistirin.")
 
 
 if __name__ == "__main__":

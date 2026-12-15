@@ -2,17 +2,17 @@
 
 # GTA 6 Türkçe Yama — Grand Theft Auto VI Türkçe Altyazı & Menü Yaması
 
-[![Durum](https://img.shields.io/badge/Durum-%25100%20Tamamlandı%20(v1.0.0)-brightgreen?style=flat-square)](../../releases/latest)
-[![Sürüm](https://img.shields.io/badge/Yükleyici-v3.0%20(Saf%20Rust)-orange?style=flat-square)](../../releases/latest)
+[![Durum](https://img.shields.io/badge/Durum-%25100%20Tamamlandı%20(v1.0.1)-brightgreen?style=flat-square)](../../releases/latest)
+[![Sürüm](https://img.shields.io/badge/Yükleyici-v3.1%20(Tek%20DLL%20%E2%80%A2%20Saf%20Rust)-orange?style=flat-square)](../../releases/latest)
 [![Çeviri](https://img.shields.io/badge/Çeviri-448.961%20Benzersiz%20Satır%20(47%20ms)-informational?style=flat-square)](#çeviri-ilerleme-durumu)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-blue?style=flat-square)](#hızlı-kurulum-her-başlatıcı-için)
-[![Başlatıcılar](https://img.shields.io/badge/Uyumlu-VODKA%20%E2%80%A2%20LARP%20%E2%80%A2%20CNF--Larp%20%E2%80%A2%20VIctory%20%E2%80%A2%20ViceHook-6f42c1?style=flat-square)](#hızlı-kurulum-her-başlatıcı-için)
+[![Başlatıcılar](https://img.shields.io/badge/Uyumlu-PortWatch%20%E2%80%A2%20VODKA%20%E2%80%A2%20LARP%20%E2%80%A2%20VIctory%20%E2%80%A2%20ViceHook-6f42c1?style=flat-square)](#hızlı-kurulum-her-başlatıcı-için)
 [![Türkçe Karakter](https://img.shields.io/badge/Türkçe%20Font-ç%20ğ%20ı%20İ%20ö%20ş%20ü%20%E2%9C%93-success?style=flat-square)](#neden-bu-gta-6-türkçe-yama)
 [![Lisans](https://img.shields.io/badge/Lisans-MIT-lightgrey?style=flat-square)](LICENSE)
 
 **Grand Theft Auto VI (GTA 6 / GTA VI)** için **ücretsiz**, **%100 açık kaynaklı**, **kapalı `.exe` kurulum sihirbazı olmadan**, **orijinal `.rpf` ve `.exe` dosyalarına hiç dokunmadan** çalışan, **sansürsüz** ve **yüksek hızlı** Türkçe Yama (Menü, Arayüz ve Altyazı) projesi.
 
-> **Hemen İndir:** En güncel sürüm (`GTA6-Turkce-Yama.zip`) için **[Releases](../../releases)** sayfasına tıklayın. Sadece **2 dosyayı** (`gta6_tr.dll` + `gta6_tr.trbin`) başlatıcınızın `mods` klasörüne atmanız yeterli!
+> **Hemen İndir:** **PortWatch / AmericasLauncher** üzerinden tek tıkla otomatik kurabilir veya **[Releases](../../releases)** sayfasından `GTA6-Turkce-Yama.zip` dosyasını indirip içindeki **TEK dosyayı (`gta6_tr.dll`)** başlatıcınızın `mods` klasörüne atabilirsiniz!
 
 ---
 
@@ -24,9 +24,9 @@
 | **Aşama 1 — Arayüz & Sistem (`stage1_ui`)** | Tüm HUD, Görev Hedefleri, İpuçları, Silah/Araç/Eşya Açıklamaları, Telefon Uygulamaları | **23.436** | ✅ **%100 Tamamlandı** |
 | **Aşama 2 — Ana Hikaye (`stage2_story`)** | Hikaye Modu Görev Diyalogları & Ara Sahne Altyazıları (Jason & Lucia) | **200.089** | ✅ **%100 Tamamlandı** |
 | **Aşama 3 — Açık Dünya (`stage3_world`)** | NPC Diyalogları, VCPD Polis Telsizi, Sosyal Medya (WAiNK) & Mini Oyunlar | **224.619** | ✅ **%100 Tamamlandı** |
-| **GENEL TOPLAM (`v1.0.0`)** | **Tüm Oyun (~575.000+ toplam oyun girdisi)** | **448.961** | ✅ **%100 YAYINDA** |
+| **GENEL TOPLAM (`v1.0.1`)** | **Tüm Oyun (~575.000+ toplam oyun girdisi)** | **448.961** | ✅ **%100 YAYINDA** |
 
-> **`v1.0.0` Tam Sürüm Yayında!** Tüm **448.961** benzersiz çeviri tek bitişik **20,14 MB** bellek arenasına yalnızca **47 ms** içinde yüklenir (indirme paketi: `12,85 MB` ZIP, `0` etiket hatası, `0` hash çakışması)!
+> **`v1.0.1` Tek-Dosya & PortWatch Otomatik Kurulum Sürümü Yayında!** Tüm **448.961** benzersiz çeviri doğrudan tek bir **`gta6_tr.dll`** dosyasına gömülüdür (indirme paketi: `~13 MB` ZIP, `0` etiket hatası, `0` hash çakışması) ve PortWatch / AmericasLauncher üzerinden tek tıkla otomatik kurulur!
 
 ---
 
@@ -46,27 +46,29 @@
 
 ## Hızlı Kurulum (Her Başlatıcı İçin)
 
-Önce **[Releases](../../releases)** sayfasından **`GTA6-Turkce-Yama.zip`** dosyasını indirin ve oyunu kapatın. ZIP içinden yalnızca 2 dosya çıkar: **`gta6_tr.dll`** ve **`gta6_tr.trbin`**.
+**PortWatch / AmericasLauncher** kullanıyorsanız mod sayfasından doğrudan **Install / Yükle** butonuna basarak tek tıkla otomatik kurabilirsiniz.
+
+Manuel kurulum için **[Releases](../../releases)** sayfasından **`GTA6-Turkce-Yama.zip`** dosyasını indirin ve oyunu kapatın. ZIP içindeki tek mod dosyası **`gta6_tr.dll`**'dir *(tüm çeviri paketi içine gömülüdür, ek dosya gerekmez)*.
 
 ### 1. VODKA (`skuza-oss/vodka`) ile Kurulum (En Kolay)
 1. VODKA başlatıcısını açın → sol menüden **Mods** sekmesine girin → **Open folder** butonuna tıklayın. *(Klasör yolu: `%LOCALAPPDATA%\larp\mods`)*
-2. ZIP içindeki **`gta6_tr.dll`** ve **`gta6_tr.trbin`** dosyalarını bu klasöre sürükleyip bırakın.
+2. ZIP içindeki **`gta6_tr.dll`** dosyasını bu klasöre sürükleyip bırakın.
 3. VODKA'ya dönüp listeyi yenileyin (**Refresh**), **`gta6_tr.dll`** modunu etkinleştirin ve oyunu başlatın.
 
 ### 2. LARP / CNF-Larp / LarpCity ile Kurulum
 1. Klavyeden **`Win + R`** tuşlarına basın, `%LOCALAPPDATA%\larp\mods` yazıp **Enter**'a basın *(klasör yoksa oluşturun)*.
-2. **`gta6_tr.dll`** ve **`gta6_tr.trbin`** dosyalarını bu klasöre kopyalayın.
+2. **`gta6_tr.dll`** dosyasını bu klasöre kopyalayın.
 3. *(İsteğe bağlı komut satırı)* Özel bir mod klasörü kullanıyorsanız `LARP_MODS_DIR` ortam değişkenine bu klasörü göstermeniz yeterlidir (`LARP_NO_MODS=1` ayarlı olmamalıdır).
 4. Oyunu LARP üzerinden başlatın — yama otomatik aktif olur.
 
 ### 3. VIctory ile Kurulum
 1. **`Win + R`** → `%LOCALAPPDATA%\victory\mods` yazıp **Enter**'a basın.
-2. **`gta6_tr.dll`** ve **`gta6_tr.trbin`** dosyalarını bu klasöre kopyalayın.
+2. **`gta6_tr.dll`** dosyasını bu klasöre kopyalayın.
 3. Oyunu VIctory üzerinden başlatın.
 
 ### 4. ViceHook / ASI Yükleyiciler ile Kurulum
 1. **`gta6_tr.dll`** dosyasının adını **`gta6_tr.asi`** olarak değiştirin *(aynı dosya, sadece `.asi` uzantısı)*.
-2. **`gta6_tr.asi`** ve **`gta6_tr.trbin`** dosyalarını ViceHook'un mod / ASI klasörüne bırakın.
+2. **`gta6_tr.asi`** dosyasını ViceHook'un mod / ASI klasörüne bırakın.
 3. Oyunu başlatın.
 
 ### Tek Satırlık PowerShell Kurulumu (VODKA & LARP için)
@@ -107,7 +109,7 @@ Hayır. GTA VI'nın yerel fontları tüm Türkçe karakterleri eksiksiz destekle
 
 <details>
 <summary><b>Orijinal oyun dosyalarım (.rpf / .exe) bozulur mu? Yamayı nasıl kaldırırım?</b></summary>
-Orijinal oyun dosyalarına tek bir bayt bile dokunulmaz. Yamayı kaldırmak için başlatıcıdan <code>gta6_tr.dll</code> tikini kapatmanız veya <code>mods</code> klasöründen <code>gta6_tr.dll</code> ile <code>gta6_tr.trbin</code> dosyalarını silmeniz yeterlidir.
+Orijinal oyun dosyalarına tek bir bayt bile dokunulmaz. Yamayı kaldırmak için başlatıcıdan <code>gta6_tr.dll</code> tikini kapatmanız veya <code>mods</code> klasöründen <code>gta6_tr.dll</code> dosyasını silmeniz yeterlidir.
 </details>
 
 <details>
