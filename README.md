@@ -1,7 +1,8 @@
 # GTA 6 Türkçe Yama — Grand Theft Auto VI Türkçe Altyazı & Menü Yaması
 
-[![Durum](https://img.shields.io/badge/Durum-Aktif%20Geliştirme-brightgreen?style=flat-square)](#çeviri-ilerleme-durumu)
-[![Sürüm](https://img.shields.io/badge/Yükleyici-v3.0%20(Saf%20Rust)-orange?style=flat-square)](../../releases)
+[![Durum](https://img.shields.io/badge/Durum-%25100%20Tamamlandı%20(v1.0.0)-brightgreen?style=flat-square)](../../releases/latest)
+[![Sürüm](https://img.shields.io/badge/Yükleyici-v3.0%20(Saf%20Rust)-orange?style=flat-square)](../../releases/latest)
+[![Çeviri](https://img.shields.io/badge/Çeviri-448.961%20Benzersiz%20Satır%20(47%20ms)-informational?style=flat-square)](#çeviri-ilerleme-durumu)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-blue?style=flat-square)](#hızlı-kurulum-her-başlatıcı-için)
 [![Başlatıcılar](https://img.shields.io/badge/Uyumlu-VODKA%20%E2%80%A2%20LARP%20%E2%80%A2%20CNF--Larp%20%E2%80%A2%20VIctory%20%E2%80%A2%20ViceHook-6f42c1?style=flat-square)](#hızlı-kurulum-her-başlatıcı-için)
 [![Türkçe Karakter](https://img.shields.io/badge/Türkçe%20Font-ç%20ğ%20ı%20İ%20ö%20ş%20ü%20%E2%9C%93-success?style=flat-square)](#neden-bu-gta-6-türkçe-yama)
@@ -15,14 +16,15 @@
 
 ## Çeviri İlerleme Durumu
 
-| Aşama | Kapsam | Satır Sayısı | Durum |
+| Aşama | Kapsam | Benzersiz Satır | Durum |
 | :--- | :--- | :---: | :---: |
-| **Menü & Ayarlar** | Ana Menü, Duraklatma (Pause) Menüsü, Tüm Ayarlar & Açıklamalar, Kayıt/Yükleme Diyalogları | ~1.000 | ✅ **%100 Tamamlandı (Yayında)** |
-| **Aşama 1 — Arayüz & Sistem (`stage1_ui`)** | Tüm HUD, Görev Hedefleri, İpuçları, Silah/Araç/Eşya Açıklamaları, Telefon Uygulamaları | **23.436** | ✅ **%100 Tamamlandı (Yayında)** |
-| **Aşama 2 — Ana Hikaye (`stage2_story`)** | Hikaye Modu Görev Diyalogları & Ara Sahne Altyazıları (Jason & Lucia) | **200.089** | ✅ **%100 Tamamlandı (Yayında — `v0.2.0`)** |
-| **Aşama 3 — Açık Dünya (`stage3_world`)** | NPC Diyalogları, VCPD Polis Telsizi, Sosyal Medya (WAiNK) & Mini Oyunlar | ~228.099 | 🔄 **Çevriliyor (Çok Yakında `v0.3.0`)** |
+| **Menü & Ayarlar** | Ana Menü, Duraklatma (Pause) Menüsü, Tüm Ayarlar & Açıklamalar, Kayıt/Yükleme Diyalogları | **817** | ✅ **%100 Tamamlandı** |
+| **Aşama 1 — Arayüz & Sistem (`stage1_ui`)** | Tüm HUD, Görev Hedefleri, İpuçları, Silah/Araç/Eşya Açıklamaları, Telefon Uygulamaları | **23.436** | ✅ **%100 Tamamlandı** |
+| **Aşama 2 — Ana Hikaye (`stage2_story`)** | Hikaye Modu Görev Diyalogları & Ara Sahne Altyazıları (Jason & Lucia) | **200.089** | ✅ **%100 Tamamlandı** |
+| **Aşama 3 — Açık Dünya (`stage3_world`)** | NPC Diyalogları, VCPD Polis Telsizi, Sosyal Medya (WAiNK) & Mini Oyunlar | **224.619** | ✅ **%100 Tamamlandı** |
+| **GENEL TOPLAM (`v1.0.0`)** | **Tüm Oyun (~575.000+ toplam oyun girdisi)** | **448.961** | ✅ **%100 YAYINDA** |
 
-> **v0.2.0 Yayında:** Toplam **224.342** benzersiz çeviri — tek bitişik **10,78 MB** bellek arenasına yalnızca **25 ms** içinde yüklenir!
+> **`v1.0.0` Tam Sürüm Yayında!** Tüm **448.961** benzersiz çeviri tek bitişik **20,14 MB** bellek arenasına yalnızca **47 ms** içinde yüklenir (indirme paketi: `12,85 MB` ZIP, `0` etiket hatası, `0` hash çakışması)!
 
 ---
 
