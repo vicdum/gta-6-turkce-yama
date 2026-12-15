@@ -18,9 +18,11 @@
 | Aşama | Kapsam | Satır Sayısı | Durum |
 | :--- | :--- | :---: | :---: |
 | **Menü & Ayarlar** | Ana Menü, Duraklatma (Pause) Menüsü, Tüm Ayarlar & Açıklamalar, Kayıt/Yükleme Diyalogları | ~1.000 | ✅ **%100 Tamamlandı (Yayında)** |
-| **Aşama 1 — Arayüz & Sistem (`stage1_ui`)** | Tüm HUD, Görev Hedefleri, İpuçları, Silah/Araç/Eşya Açıklamaları, Telefon Uygulamaları | **24.253** | ✅ **%100 Tamamlandı (Yayında)** |
-| **Aşama 2 — Ana Hikaye (`stage2_story`)** | Hikaye Modu Görev Diyalogları & Ara Sahne Altyazıları (Jason & Lucia) | ~201.907 | 🔄 **Çevriliyor (Bugün `v0.2.0`)** |
-| **Aşama 3 — Açık Dünya (`stage3_world`)** | NPC Diyalogları, VCPD Polis Telsizi, Sosyal Medya (WAiNK) & Mini Oyunlar | ~228.099 | ⏳ **Sırada** |
+| **Aşama 1 — Arayüz & Sistem (`stage1_ui`)** | Tüm HUD, Görev Hedefleri, İpuçları, Silah/Araç/Eşya Açıklamaları, Telefon Uygulamaları | **23.436** | ✅ **%100 Tamamlandı (Yayında)** |
+| **Aşama 2 — Ana Hikaye (`stage2_story`)** | Hikaye Modu Görev Diyalogları & Ara Sahne Altyazıları (Jason & Lucia) | **200.089** | ✅ **%100 Tamamlandı (Yayında — `v0.2.0`)** |
+| **Aşama 3 — Açık Dünya (`stage3_world`)** | NPC Diyalogları, VCPD Polis Telsizi, Sosyal Medya (WAiNK) & Mini Oyunlar | ~228.099 | 🔄 **Çevriliyor (Çok Yakında `v0.3.0`)** |
+
+> **v0.2.0 Yayında:** Toplam **224.342** benzersiz çeviri — tek bitişik **10,78 MB** bellek arenasına yalnızca **25 ms** içinde yüklenir!
 
 ---
 
