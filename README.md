@@ -3,8 +3,8 @@
 # GTA 6 Türkçe Yama (Grand Theft Auto VI Türkçe Altyazı ve Menü)
 
 [![Sürüm](https://img.shields.io/github/v/release/vicdum/gta-6-turkce-yama?label=Sürüm&color=2ea44f&style=flat-square)](../../releases/latest)
-[![Yükleyici](https://img.shields.io/badge/Yükleyici-v3.2%20Rust%20DLL-d97706?style=flat-square)](../../releases/latest)
-[![Kapsam](https://img.shields.io/badge/Satır-449.025%20Benzersiz%20(%25100)-2563eb?style=flat-square)](#çeviri-kapsamı)
+[![Yükleyici](https://img.shields.io/badge/Yükleyici-v3.3%20Rust%20DLL-d97706?style=flat-square)](../../releases/latest)
+[![Kapsam](https://img.shields.io/badge/Satır-449.981%20Benzersiz%20(%25100)-2563eb?style=flat-square)](#çeviri-kapsamı)
 [![Uyumluluk](https://img.shields.io/badge/Başlatıcı-PortWatch%20|%20VODKA%20|%20LARP%20|%20VIctory%20|%20ViceHook-6d28d9?style=flat-square)](#gta-6-türkçe-yama-nasıl-kurulur)
 [![Lisans](https://img.shields.io/badge/Lisans-MIT-64748b?style=flat-square)](LICENSE)
 
@@ -24,8 +24,8 @@ Yamada oyunun tüm dil paketlerindeki (`data.rpf`, `story000.rpf`, `shared_minig
 | Arayüz ve Sistem | HUD, görev hedefleri, eğitim ipuçları, telefon uygulamaları, silah/araç/eşya açıklamaları | 23.436 | Tamamlandı |
 | Ana Hikaye | Jason ve Lucia görev diyalogları, telefon konuşmaları, ara sahne altyazıları | 200.089 | Tamamlandı |
 | Açık Dünya | NPC konuşmaları, VCPD polis telsizi, WAiNK paylaşımları, dükkanlar ve mini oyunlar | 224.619 | Tamamlandı |
-| QA Düzeltmeleri ve Eksik Rehberler | Oyun içi test düzeltmeleri, Vücut Şekli / Fitness rehberleri, terim güncellemeleri | 131 | v1.0.2 |
-| **Toplam** | **Tüm oyun (~575.000+ toplam oyun girdisi)** | **449.025** | **%100** |
+| QA Düzeltmeleri ve Eksik Görev/Diyaloglar | Oyun içi test düzeltmeleri, eksik görev hedefleri, Vücut Şekli rehberleri ve terim güncellemeleri | 1.116 | v1.0.3 |
+| **Toplam** | **Tüm oyun (~575.000+ toplam oyun girdisi)** | **449.981** | **%100** |
 
 ---
 
@@ -33,11 +33,11 @@ Yamada oyunun tüm dil paketlerindeki (`data.rpf`, `story000.rpf`, `shared_minig
 
 Piyasadaki çoğu GTA 6 Türkçe yaması ya kapalı kaynaklı `.exe` kurucularla gelir ya da `winmm.dll` proxy'si / `.rpf` dosya değişimi gerektirir. Bu projede farklı bir yol izlendi:
 
-- **Tek dosya (`gta6_tr.dll`):** 449.025 satırlık çeviri sözlüğü, 64-bit FNV-1a hash indeksli ikili paket olarak doğrudan DLL içine gömülüdür. Ek veri dosyası, font yaması veya ayrı kurulum aracı gerekmez.
+- **Tek dosya (`gta6_tr.dll`):** 449.981 satırlık çeviri sözlüğü, 64-bit FNV-1a hash indeksli ikili paket olarak doğrudan DLL içine gömülüdür. Ek veri dosyası, font yaması veya ayrı kurulum aracı gerekmez.
 - **Sıfır dosya müdahalesi:** Orijinal `.rpf` ve `.exe` dosyalarına dokunulmaz. Başlatıcıdan modu kapattığınızda veya `gta6_tr.dll`'yi sildiğinizde oyun hemen İngilizce haline döner.
 - **Tüm başlatıcılarla uyumlu:** VODKA, PortWatch / AmericasLauncher, LARP / CNF-Larp / LarpCity, VIctory ve ViceHook (`.asi`) altında doğrudan `mods` klasöründen çalışır.
 - **Ek kütüphane istemez:** Saf Rust ile (harici crate olmadan) ve statik CRT (`+crt-static`) ile derlenir. `VCRUNTIME140.dll` veya Visual C++ Redistributable eksikliği hatası vermez; 64-bit Windows 10/11 sistemlerde doğrudan açılır.
-- **Hızlı açılış ve anlık tarama:** Sözlük açılışta yaklaşık 52 ms içinde tek bir bitişik bellek bloğuna (20,15 MB) yüklenir. `v3.2` sürümündeki SIMD vektörlü tarayıcı, yeniden kullanılan metin yuvalarını (`REUSED_SLOT`) 100 ms'de, yeni yüklenen telefon konuşması ve ara sahne bloklarını 400 ms'de yakalar. FPS veya kare süresi üzerinde ölçülebilir bir etkisi yoktur.
+- **Hızlı açılış ve anlık tarama:** Sözlük açılışta yaklaşık 50 ms içinde tek bir bitişik bellek bloğuna (20,2 MB) yüklenir. `v3.3` sürümündeki sıcak-havuz (hot-band) tarayıcı, tüm GB'larca RAM'i beklemek yerine `PRD0` bloklarının yaşadığı aktif bellek aralıklarını ve `REUSED_SLOT` yuvalarını her 75 ms'de tarar; kalan belleği arka planda parça parça süpürür. FPS veya kare süresi üzerinde ölçülebilir bir etkisi yoktur.
 - **Türkçe karakterler:** GTA VI'nın kendi fontları `ç, ğ, ı, İ, ö, ş, ü` harflerinin tamamını yerel olarak destekler; bozuk harf veya kutucuk çıkmaz.
 
 ---
@@ -146,10 +146,10 @@ cargo build --release --features embedded-pack
 
 **GTA 6 Turkish Localization (`gta-6-turkce-yama`)** is an open-source, standalone Rust runtime localization DLL (`.dll` / `.asi`) for **Grand Theft Auto VI** on Windows x64 compatibility layers (**PortWatch / AmericasLauncher**, **VODKA**, **LARP / CNF-Larp / LarpCity**, **VIctory**, and **ViceHook**).
 
-- Single-file drop-in `gta6_tr.dll` with 449,025 hash-indexed Turkish entries embedded (1-click PortWatch auto-install compatible).
+- Single-file drop-in `gta6_tr.dll` with 449,981 hash-indexed Turkish entries embedded (1-click PortWatch auto-install compatible).
 - Non-destructive runtime `PRD0` memory patching; never modifies `.rpf` archives or game binaries.
 - Zero external Rust crates and statically linked MSVC CRT (`+crt-static`) for out-of-the-box compatibility across Windows 10/11 x64.
-- Fast startup (~52 ms) and low-latency SIMD streaming scanner (100 ms slot recheck / 400 ms full scan) to catch dynamically streamed phone calls and cutscenes.
+- Fast startup (~50 ms) and non-blocking hot-band streaming scanner (75 ms slot recheck + 256B-aligned hot-band scan + incremental cold sweep) for near-instant subtitle and menu patching.
 
 ---
 

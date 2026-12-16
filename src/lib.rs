@@ -16,7 +16,7 @@
 
 #![allow(non_snake_case, non_camel_case_types)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::TryInto;
 use std::ffi::c_void;
 use std::fs::{self, File, OpenOptions};
@@ -744,56 +744,104 @@ fn try_patch_live_prd0(
     Some((true, patched))
 }
 
-fn scan_process_once(
-    proc_h: *mut c_void,
-    table: &TranslationTable,
-    tracked: &mut HashMap<usize, Prd0Sig>,
-    buf: &mut [u64],
-    log: &Logger,
-) -> (usize, usize) {
+#[derive(Clone, Copy)]
+struct RwRegion {
+    base: usize,
+    size: usize,
+}
+
+fn collect_rw_regions() -> Vec<RwRegion> {
+    let mut regions = Vec::with_capacity(256);
     let mut addr: usize = 0x10000;
     let max_addr: usize = 0x7FFF_FFFF_0000;
     let mut mbi = MEMORY_BASIC_INFORMATION::default();
     let mbi_size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
-    let buf_bytes_len = buf.len() * 8;
-    let buf_start = buf.as_ptr() as usize;
-    let buf_end = buf_start + buf_bytes_len;
-
-    let mut new_prd0 = 0usize;
-    let mut total_patched = 0usize;
-
     while addr < max_addr {
         let ret = unsafe { VirtualQuery(addr as *const c_void, &mut mbi, mbi_size) };
         if ret == 0 || mbi.RegionSize == 0 {
             break;
         }
         let next_addr = mbi.BaseAddress.saturating_add(mbi.RegionSize);
-
         if mbi.State == MEM_COMMIT
             && (mbi.Type == MEM_PRIVATE || mbi.Type == MEM_MAPPED)
             && mbi.Protect == PAGE_READWRITE
             && mbi.RegionSize >= 0x1000
         {
-            let mut offset = 0usize;
-            while offset < mbi.RegionSize {
-                let to_read = (mbi.RegionSize - offset).min(buf_bytes_len);
-                let qwords = to_read / 8;
-                let cur_addr = mbi.BaseAddress + offset;
-                let byte_slice = unsafe {
-                    std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, qwords * 8)
-                };
-                if qwords > 0 && read_mem(proc_h, cur_addr, byte_slice) {
-                    for (qi, &val) in buf[..qwords].iter().enumerate() {
-                        if val == PRD0_MAGIC_AND_VER {
-                            let match_addr = cur_addr + qi * 8;
-                            if match_addr >= buf_start && match_addr < buf_end {
-                                continue;
+            regions.push(RwRegion {
+                base: mbi.BaseAddress,
+                size: mbi.RegionSize,
+            });
+        }
+        if next_addr <= addr {
+            break;
+        }
+        addr = next_addr;
+    }
+    regions
+}
+
+fn scan_range(
+    proc_h: *mut c_void,
+    region_base: usize,
+    start: usize,
+    len: usize,
+    stride_qwords: usize,
+    table: &TranslationTable,
+    tracked: &mut HashMap<usize, Prd0Sig>,
+    hot_bands: &mut HashSet<usize>,
+    buf: &mut [u64],
+    log: &Logger,
+) -> (usize, usize) {
+    let buf_bytes_len = buf.len() * 8;
+    let buf_start = buf.as_ptr() as usize;
+    let buf_end = buf_start + buf_bytes_len;
+
+    let mut new_prd0 = 0usize;
+    let mut total_patched = 0usize;
+    let mut offset = 0usize;
+
+    while offset < len {
+        let to_read = (len - offset).min(buf_bytes_len);
+        let qwords = to_read / 8;
+        let cur_addr = start + offset;
+        let byte_slice = unsafe {
+            std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, qwords * 8)
+        };
+        if qwords > 0 && read_mem(proc_h, cur_addr, byte_slice) {
+            if stride_qwords == 1 {
+                for (qi, &val) in buf[..qwords].iter().enumerate() {
+                    if val == PRD0_MAGIC_AND_VER {
+                        let match_addr = cur_addr + qi * 8;
+                        if match_addr >= buf_start && match_addr < buf_end {
+                            continue;
+                        }
+                        if match_addr >= region_base + 0x10 {
+                            let base = match_addr - 0x10;
+                            if let Some((is_new, n)) =
+                                try_patch_live_prd0(proc_h, base, table, tracked, log)
+                            {
+                                hot_bands.insert(base >> 26); // 64 MB hot band
+                                if is_new {
+                                    new_prd0 += 1;
+                                    total_patched += n;
+                                }
                             }
-                            if match_addr >= mbi.BaseAddress + 0x10 {
+                        }
+                    }
+                }
+            } else {
+                // Fast aligned scan: RAGE live PRD0s are page/256B-aligned with magic at base + 0x10.
+                let mut qi = ((0x10usize.wrapping_sub(cur_addr & 0xFF)) & 0xFF) / 8;
+                while qi < qwords {
+                    if buf[qi] == PRD0_MAGIC_AND_VER {
+                        let match_addr = cur_addr + qi * 8;
+                        if match_addr < buf_start || match_addr >= buf_end {
+                            if match_addr >= region_base + 0x10 {
                                 let base = match_addr - 0x10;
                                 if let Some((is_new, n)) =
                                     try_patch_live_prd0(proc_h, base, table, tracked, log)
                                 {
+                                    hot_bands.insert(base >> 26);
                                     if is_new {
                                         new_prd0 += 1;
                                         total_patched += n;
@@ -802,16 +850,94 @@ fn scan_process_once(
                             }
                         }
                     }
+                    qi += stride_qwords;
                 }
-                offset += to_read;
             }
         }
+        offset += to_read;
+    }
+    (new_prd0, total_patched)
+}
 
-        if next_addr <= addr {
+fn scan_process_full(
+    proc_h: *mut c_void,
+    regions: &[RwRegion],
+    table: &TranslationTable,
+    tracked: &mut HashMap<usize, Prd0Sig>,
+    hot_bands: &mut HashSet<usize>,
+    buf: &mut [u64],
+    log: &Logger,
+) -> (usize, usize) {
+    let mut new_prd0 = 0usize;
+    let mut total_patched = 0usize;
+    for r in regions {
+        let (f, p) = scan_range(proc_h, r.base, r.base, r.size, 1, table, tracked, hot_bands, buf, log);
+        new_prd0 += f;
+        total_patched += p;
+    }
+    (new_prd0, total_patched)
+}
+
+/// Scans only the 64 MB memory bands where live PRD0s actually live (~256B aligned -> <15ms!)
+/// plus an incremental cold-memory slice (96 MB per tick) so the thread never stalls for seconds.
+fn scan_hot_and_incremental(
+    proc_h: *mut c_void,
+    regions: &[RwRegion],
+    table: &TranslationTable,
+    tracked: &mut HashMap<usize, Prd0Sig>,
+    hot_bands: &mut HashSet<usize>,
+    cold_cursor: &mut usize,
+    buf: &mut [u64],
+    log: &Logger,
+) -> (usize, usize) {
+    let mut new_prd0 = 0usize;
+    let mut total_patched = 0usize;
+    const BAND_SIZE: usize = 64 * 1024 * 1024;
+    const COLD_BUDGET: usize = 96 * 1024 * 1024;
+
+    // 1. Scan all hot 64 MB bands immediately (fast 256B-aligned scan)
+    let bands: Vec<usize> = hot_bands.iter().copied().collect();
+    for r in regions {
+        let r_end = r.base.saturating_add(r.size);
+        for &band in &bands {
+            let b_start = band << 26;
+            let b_end = b_start.saturating_add(BAND_SIZE);
+            let s = r.base.max(b_start);
+            let e = r_end.min(b_end);
+            if s < e {
+                let (f, p) = scan_range(proc_h, r.base, s, e - s, 32, table, tracked, hot_bands, buf, log);
+                new_prd0 += f;
+                total_patched += p;
+            }
+        }
+    }
+
+    // 2. Scan up to 96 MB of cold memory incrementally (full 8-byte stride)
+    let mut budget = COLD_BUDGET;
+    let mut cursor = *cold_cursor;
+    for r in regions {
+        let r_end = r.base.saturating_add(r.size);
+        if r_end <= cursor {
+            continue;
+        }
+        let s = r.base.max(cursor);
+        let avail = r_end - s;
+        let take = avail.min(budget);
+        if take > 0 {
+            let (f, p) = scan_range(proc_h, r.base, s, take, 1, table, tracked, hot_bands, buf, log);
+            new_prd0 += f;
+            total_patched += p;
+            cursor = s + take;
+            budget -= take;
+        }
+        if budget == 0 {
             break;
         }
-        addr = next_addr;
     }
+    if budget > 0 {
+        cursor = 0x10000; // Wrap around for next cycle
+    }
+    *cold_cursor = cursor;
 
     (new_prd0, total_patched)
 }
@@ -840,7 +966,7 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
     let dir = get_dll_dir();
     let log = Logger::new(&dir);
     log.log("========================================");
-    log.log("gta6_tr v3.2.0 loaded!");
+    log.log("gta6_tr v3.3.0 loaded!");
     log.log(&format!("[INFO] Mod directory: {}", dir.display()));
 
     let table = TranslationTable::load(&dir, &log);
@@ -851,50 +977,63 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
 
     let proc_h = GetCurrentProcess();
     let mut tracked: HashMap<usize, Prd0Sig> = HashMap::new();
+    let mut hot_bands: HashSet<usize> = HashSet::new();
     let mut scan_buf = vec![0u64; 512 * 1024]; // 4 MB aligned u64 scan buffer
+    let mut cold_cursor: usize = 0x10000;
 
     let fast_test = std::env::var("GTA6_TR_FAST_SCAN").is_ok();
     if !fast_test {
-        Sleep(500);
+        Sleep(400);
     }
 
     let mut pass = 0u32;
-    let mut tick = 0u32;
     loop {
-        if fast_test || tick % 4 == 0 {
-            pass += 1;
-            let (found, patched) =
-                scan_process_once(proc_h, &table, &mut tracked, &mut scan_buf, &log);
-            if found > 0 || pass == 1 {
-                log.log(&format!(
-                    "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}",
-                    pass,
-                    found,
-                    patched,
-                    tracked.len()
-                ));
-            }
-            if fast_test {
-                if pass >= 2 {
-                    break;
-                }
-                Sleep(400);
-                continue;
-            }
-        } else {
-            let (updated, patched) = recheck_tracked_slots(proc_h, &table, &mut tracked, &log);
-            if updated > 0 {
-                log.log(&format!(
-                    "[FAST-RECHECK] reused PRD0s={}, patched={}, tracked={}",
-                    updated,
-                    patched,
-                    tracked.len()
-                ));
-            }
+        pass += 1;
+        let (reused, reused_patched) = recheck_tracked_slots(proc_h, &table, &mut tracked, &log);
+        if reused > 0 {
+            log.log(&format!(
+                "[FAST-RECHECK] reused PRD0s={}, patched={}, tracked={}",
+                reused,
+                reused_patched,
+                tracked.len()
+            ));
         }
 
-        tick = tick.wrapping_add(1);
-        Sleep(100);
+        let regions = collect_rw_regions();
+        let (found, patched) = if fast_test || hot_bands.is_empty() || pass <= 2 {
+            scan_process_full(proc_h, &regions, &table, &mut tracked, &mut hot_bands, &mut scan_buf, &log)
+        } else {
+            scan_hot_and_incremental(
+                proc_h,
+                &regions,
+                &table,
+                &mut tracked,
+                &mut hot_bands,
+                &mut cold_cursor,
+                &mut scan_buf,
+                &log,
+            )
+        };
+
+        if found > 0 || pass == 1 {
+            log.log(&format!(
+                "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_bands={}",
+                pass,
+                found,
+                patched,
+                tracked.len(),
+                hot_bands.len()
+            ));
+        }
+
+        if fast_test {
+            if pass >= 2 {
+                break;
+            }
+            Sleep(250);
+        } else {
+            Sleep(75);
+        }
     }
     0
 }

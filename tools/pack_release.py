@@ -193,6 +193,7 @@ def main():
     if args.auto or not inputs:
         candidates = [
             game_dir / "turkish_project" / "build",
+            game_dir / "turkish_menu_test" / "missing_story_tr.json",
             game_dir / "turkish_menu_test" / "settings_full_tr.json",
             game_dir / "turkish_menu_test" / "pause_menu_tr.json",
             game_dir / "turkish_menu_test" / "menu_tr_test.json",
