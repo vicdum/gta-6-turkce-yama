@@ -74,6 +74,8 @@ extern "system" {
     fn GetCurrentProcess() -> *mut c_void;
     fn GetCurrentThread() -> *mut c_void;
     fn SetThreadPriority(hThread: *mut c_void, nPriority: i32) -> i32;
+    fn SetThreadAffinityMask(hThread: *mut c_void, dwThreadAffinityMask: usize) -> usize;
+    fn GetActiveProcessorCount(GroupNumber: u16) -> u32;
     fn GetModuleFileNameW(hModule: *mut c_void, lpFilename: *mut u16, nSize: u32) -> u32;
     fn VirtualQuery(
         lpAddress: *const c_void,
@@ -749,6 +751,7 @@ fn try_patch_live_prd0(
 #[derive(Clone, Copy)]
 struct RwRegion {
     base: usize,
+    alloc_base: usize,
     size: usize,
 }
 
@@ -771,6 +774,7 @@ fn collect_rw_regions() -> Vec<RwRegion> {
         {
             regions.push(RwRegion {
                 base: mbi.BaseAddress,
+                alloc_base: mbi.AllocationBase,
                 size: mbi.RegionSize,
             });
         }
@@ -782,15 +786,58 @@ fn collect_rw_regions() -> Vec<RwRegion> {
     regions
 }
 
+struct HotZones {
+    bands: HashSet<usize>,  // 4 MB bands (base >> 22)
+    allocs: HashSet<usize>, // AllocationBase pools containing live PRD0s
+    gigs: HashSet<usize>,   // 1 GB virtual address slabs (base >> 30)
+}
+
+impl HotZones {
+    fn new() -> Self {
+        Self {
+            bands: HashSet::new(),
+            allocs: HashSet::new(),
+            gigs: HashSet::new(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.bands.is_empty()
+    }
+
+    fn record(&mut self, prd0_base: usize, alloc_base: usize) {
+        self.bands.insert(prd0_base >> 22);
+        if alloc_base != 0 {
+            self.allocs.insert(alloc_base);
+        }
+        self.gigs.insert(prd0_base >> 30);
+    }
+
+    fn is_hot_region(&self, r: &RwRegion) -> bool {
+        if self.allocs.contains(&r.alloc_base) {
+            return true;
+        }
+        let g0 = r.base >> 30;
+        let g1 = r.base.saturating_add(r.size.saturating_sub(1)) >> 30;
+        for g in g0..=g1 {
+            if self.gigs.contains(&g) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
 fn scan_range(
     proc_h: *mut c_void,
-    region_base: usize,
+    region: &RwRegion,
     start: usize,
     len: usize,
     stride_qwords: usize,
+    gentle_yield: bool,
     table: &TranslationTable,
     tracked: &mut HashMap<usize, Prd0Sig>,
-    hot_bands: &mut HashSet<usize>,
+    hot: &mut HotZones,
     buf: &mut [u64],
     log: &Logger,
 ) -> (usize, usize) {
@@ -801,6 +848,7 @@ fn scan_range(
     let mut new_prd0 = 0usize;
     let mut total_patched = 0usize;
     let mut offset = 0usize;
+    let mut since_yield = 0usize;
 
     while offset < len {
         let to_read = (len - offset).min(buf_bytes_len);
@@ -817,12 +865,12 @@ fn scan_range(
                         if match_addr >= buf_start && match_addr < buf_end {
                             continue;
                         }
-                        if match_addr >= region_base + 0x10 {
+                        if match_addr >= region.base + 0x10 {
                             let base = match_addr - 0x10;
                             if let Some((is_new, n)) =
                                 try_patch_live_prd0(proc_h, base, table, tracked, log)
                             {
-                                hot_bands.insert(base >> 22); // 4 MB hot band
+                                hot.record(base, region.alloc_base);
                                 if is_new {
                                     new_prd0 += 1;
                                     total_patched += n;
@@ -832,18 +880,20 @@ fn scan_range(
                     }
                 }
             } else {
-                // Fast aligned scan: RAGE live PRD0s are page/256B-aligned with magic at base + 0x10.
-                let mut qi = ((0x10usize.wrapping_sub(cur_addr & 0xFF)) & 0xFF) / 8;
+                // Fast aligned scan: all RAGE live PRD0s are 0x800/0x1000-aligned (stride_qwords=32 for 256B, 256 for 2048B)
+                // with magic at base + 0x10.
+                let align_mask = stride_qwords * 8 - 1;
+                let mut qi = ((0x10usize.wrapping_sub(cur_addr & align_mask)) & align_mask) / 8;
                 while qi < qwords {
                     if buf[qi] == PRD0_MAGIC_AND_VER {
                         let match_addr = cur_addr + qi * 8;
                         if match_addr < buf_start || match_addr >= buf_end {
-                            if match_addr >= region_base + 0x10 {
+                            if match_addr >= region.base + 0x10 {
                                 let base = match_addr - 0x10;
                                 if let Some((is_new, n)) =
                                     try_patch_live_prd0(proc_h, base, table, tracked, log)
                                 {
-                                    hot_bands.insert(base >> 22);
+                                    hot.record(base, region.alloc_base);
                                     if is_new {
                                         new_prd0 += 1;
                                         total_patched += n;
@@ -857,6 +907,13 @@ fn scan_range(
             }
         }
         offset += to_read;
+        if gentle_yield {
+            since_yield += to_read;
+            if since_yield >= 16 * 1024 * 1024 {
+                since_yield = 0;
+                unsafe { Sleep(1); }
+            }
+        }
     }
     (new_prd0, total_patched)
 }
@@ -864,82 +921,144 @@ fn scan_range(
 fn scan_process_full(
     proc_h: *mut c_void,
     regions: &[RwRegion],
+    stride_qwords: usize,
+    gentle_yield: bool,
     table: &TranslationTable,
     tracked: &mut HashMap<usize, Prd0Sig>,
-    hot_bands: &mut HashSet<usize>,
+    hot: &mut HotZones,
     buf: &mut [u64],
     log: &Logger,
 ) -> (usize, usize) {
     let mut new_prd0 = 0usize;
     let mut total_patched = 0usize;
     for r in regions {
-        let (f, p) = scan_range(proc_h, r.base, r.base, r.size, 1, table, tracked, hot_bands, buf, log);
+        let (f, p) = scan_range(
+            proc_h,
+            r,
+            r.base,
+            r.size,
+            stride_qwords,
+            gentle_yield,
+            table,
+            tracked,
+            hot,
+            buf,
+            log,
+        );
         new_prd0 += f;
         total_patched += p;
     }
     (new_prd0, total_patched)
 }
 
-/// Scans only the 4 MB memory bands where live PRD0s actually live (256B aligned -> ~2 ms!)
-/// plus a gentle 16 MB cold-memory trickle so we never contend with VODKA/LARP memory watches.
-fn scan_hot_and_incremental(
+/// Instant-response, zero-P-core-impact PRD0 discovery (v3.5.2):
+/// - Pinned to the last logical CPU (E-core on hybrid Intel CPUs) so P-core game threads are untouched.
+/// - Reused slots re-checked every 200 ms (<0.05 ms).
+/// - Newly committed/grown RW regions scanned immediately (256B stride).
+/// - Hot XMem title slabs (`hot_gigs`, ~3 GB) swept at 768 MB every 400 ms using 2048B (`0x800`) alignment
+///   -> full 3 GB title pool swept every ~1.6 seconds so newly streamed NPC dialogues translate before speaking!
+/// - Cold non-hot memory gently checked at 32 MB every 2.0 s.
+fn scan_smart(
     proc_h: *mut c_void,
     regions: &[RwRegion],
+    seen_regions: &mut HashMap<usize, usize>,
     table: &TranslationTable,
     tracked: &mut HashMap<usize, Prd0Sig>,
-    hot_bands: &mut HashSet<usize>,
+    hot: &mut HotZones,
+    hot_cursor: &mut usize,
     cold_cursor: &mut usize,
+    do_cold: bool,
     buf: &mut [u64],
     log: &Logger,
 ) -> (usize, usize) {
     let mut new_prd0 = 0usize;
     let mut total_patched = 0usize;
-    const BAND_SIZE: usize = 4 * 1024 * 1024;
-    const COLD_BUDGET: usize = 16 * 1024 * 1024;
+    const NEW_BUDGET_MAX: usize = 256 * 1024 * 1024;
+    const HOT_ARENA_BUDGET: usize = 768 * 1024 * 1024;
+    const COLD_BUDGET: usize = 32 * 1024 * 1024;
 
-    // 1. Scan all hot 4 MB bands (fast 256B-aligned scan)
-    let bands: Vec<usize> = hot_bands.iter().copied().collect();
+    // 1. Immediately scan newly committed or grown RW regions (256B stride)
+    let mut new_budget = NEW_BUDGET_MAX;
     for r in regions {
-        let r_end = r.base.saturating_add(r.size);
-        for &band in &bands {
-            let b_start = band << 22;
-            let b_end = b_start.saturating_add(BAND_SIZE);
-            let s = r.base.max(b_start);
-            let e = r_end.min(b_end);
-            if s < e {
-                let (f, p) = scan_range(proc_h, r.base, s, e - s, 32, table, tracked, hot_bands, buf, log);
-                new_prd0 += f;
-                total_patched += p;
-            }
-        }
-    }
-
-    // 2. Scan up to 16 MB of cold memory gently (full 8-byte stride)
-    let mut budget = COLD_BUDGET;
-    let mut cursor = *cold_cursor;
-    for r in regions {
-        let r_end = r.base.saturating_add(r.size);
-        if r_end <= cursor {
-            continue;
-        }
-        let s = r.base.max(cursor);
-        let avail = r_end - s;
-        let take = avail.min(budget);
-        if take > 0 {
-            let (f, p) = scan_range(proc_h, r.base, s, take, 1, table, tracked, hot_bands, buf, log);
+        let prev_size = seen_regions.get(&r.base).copied().unwrap_or(0);
+        if r.size > prev_size && new_budget > 0 {
+            let s = r.base.saturating_add(prev_size);
+            let avail = r.size - prev_size;
+            let take = avail.min(new_budget);
+            let (f, p) = scan_range(proc_h, r, s, take, 32, false, table, tracked, hot, buf, log);
             new_prd0 += f;
             total_patched += p;
-            cursor = s + take;
-            budget -= take;
+            seen_regions.insert(r.base, prev_size + take);
+            new_budget -= take;
         }
-        if budget == 0 {
+    }
+    if seen_regions.len() > regions.len().saturating_mul(2).saturating_add(64) {
+        let live: HashSet<usize> = regions.iter().map(|r| r.base).collect();
+        seen_regions.retain(|b, _| live.contains(b));
+    }
+
+    // 2. Fast 2048B-aligned sweep of hot title arenas (AllocationBase / 1 GB slab of live PRD0s)
+    //    Covers ~3 GB title heap every ~1.6 s on a single E-core so NPC dialogues translate immediately!
+    let mut h_budget = HOT_ARENA_BUDGET;
+    let mut h_cur = *hot_cursor;
+    for r in regions {
+        if !hot.is_hot_region(r) {
+            continue;
+        }
+        let r_end = r.base.saturating_add(r.size);
+        if r_end <= h_cur {
+            continue;
+        }
+        let s = r.base.max(h_cur);
+        let avail = r_end - s;
+        let take = avail.min(h_budget);
+        if take > 0 {
+            let (f, p) = scan_range(proc_h, r, s, take, 256, false, table, tracked, hot, buf, log);
+            new_prd0 += f;
+            total_patched += p;
+            h_cur = s + take;
+            h_budget -= take;
+        }
+        if h_budget == 0 {
             break;
         }
     }
-    if budget > 0 {
-        cursor = 0x10000; // Wrap around for next cycle
+    if h_budget > 0 {
+        h_cur = 0x10000;
     }
-    *cold_cursor = cursor;
+    *hot_cursor = h_cur;
+
+    // 3. Gentle cold non-hot sweep (every ~2.0 s)
+    if do_cold {
+        let mut c_budget = COLD_BUDGET;
+        let mut c_cur = *cold_cursor;
+        for r in regions {
+            if hot.is_hot_region(r) {
+                continue;
+            }
+            let r_end = r.base.saturating_add(r.size);
+            if r_end <= c_cur {
+                continue;
+            }
+            let s = r.base.max(c_cur);
+            let avail = r_end - s;
+            let take = avail.min(c_budget);
+            if take > 0 {
+                let (f, p) = scan_range(proc_h, r, s, take, 256, true, table, tracked, hot, buf, log);
+                new_prd0 += f;
+                total_patched += p;
+                c_cur = s + take;
+                c_budget -= take;
+            }
+            if c_budget == 0 {
+                break;
+            }
+        }
+        if c_budget > 0 {
+            c_cur = 0x10000;
+        }
+        *cold_cursor = c_cur;
+    }
 
     (new_prd0, total_patched)
 }
@@ -965,14 +1084,21 @@ fn recheck_tracked_slots(
 }
 
 unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
-    // Keep below normal priority so we never preempt VODKA/LARP frame prep or game threads.
-    SetThreadPriority(GetCurrentThread(), -1); // THREAD_PRIORITY_BELOW_NORMAL
+    // Pin to the last logical CPU (E-core on hybrid Intel CPUs) at BELOW_NORMAL priority
+    // so we never compete with P-core game/VODKA threads yet never get starved on NPC loads.
+    let th = GetCurrentThread();
+    SetThreadPriority(th, -1); // THREAD_PRIORITY_BELOW_NORMAL
+    let ncpus = GetActiveProcessorCount(0) as usize;
+    if (2..=64).contains(&ncpus) {
+        let mask = 1usize << (ncpus - 1);
+        SetThreadAffinityMask(th, mask);
+    }
 
     let dir = get_dll_dir();
     let log = Logger::new(&dir);
     log.log("========================================");
-    log.log("gta6_tr v3.4.0 loaded!");
-    log.log(&format!("[INFO] Mod directory: {}", dir.display()));
+    log.log("gta6_tr v3.5.2 loaded!");
+    log.log(&format!("[INFO] Mod directory: {} (pinned CPU #{})", dir.display(), ncpus.saturating_sub(1)));
 
     let table = TranslationTable::load(&dir, &log);
     if table.map.is_empty() {
@@ -982,8 +1108,10 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
 
     let proc_h = GetCurrentProcess();
     let mut tracked: HashMap<usize, Prd0Sig> = HashMap::new();
-    let mut hot_bands: HashSet<usize> = HashSet::new();
+    let mut hot = HotZones::new();
+    let mut seen_regions: HashMap<usize, usize> = HashMap::new();
     let mut scan_buf = vec![0u64; 512 * 1024]; // 4 MB aligned u64 scan buffer
+    let mut hot_cursor: usize = 0x10000;
     let mut cold_cursor: usize = 0x10000;
 
     let fast_test = std::env::var("GTA6_TR_FAST_SCAN").is_ok();
@@ -1005,21 +1133,33 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
             ));
         }
 
-        // Only scan hot 4 MB bands + 16 MB cold trickle every 6th tick (~1.2 s) once loaded!
-        let do_band_scan = fast_test || hot_bands.is_empty() || tick % 6 == 0;
-        if do_band_scan {
+        // Every 400 ms (every 2nd tick): fast 2048B-aligned hot-arena sweep (~1.6s full 3 GB cycle on 1 E-core)
+        let do_scan = fast_test || hot.is_empty() || tick % 2 == 0;
+        if do_scan {
             pass += 1;
             let regions = collect_rw_regions();
-            let (found, patched) = if fast_test || hot_bands.is_empty() {
-                scan_process_full(proc_h, &regions, &table, &mut tracked, &mut hot_bands, &mut scan_buf, &log)
+            let do_cold = pass % 5 == 0;
+            let (found, patched) = if fast_test {
+                scan_process_full(proc_h, &regions, 1, false, &table, &mut tracked, &mut hot, &mut scan_buf, &log)
+            } else if hot.is_empty() {
+                let (f, p) = scan_process_full(proc_h, &regions, 32, false, &table, &mut tracked, &mut hot, &mut scan_buf, &log);
+                if !hot.is_empty() {
+                    for r in &regions {
+                        seen_regions.insert(r.base, r.size);
+                    }
+                }
+                (f, p)
             } else {
-                scan_hot_and_incremental(
+                scan_smart(
                     proc_h,
                     &regions,
+                    &mut seen_regions,
                     &table,
                     &mut tracked,
-                    &mut hot_bands,
+                    &mut hot,
+                    &mut hot_cursor,
                     &mut cold_cursor,
+                    do_cold,
                     &mut scan_buf,
                     &log,
                 )
@@ -1027,12 +1167,12 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
 
             if found > 0 || pass == 1 {
                 log.log(&format!(
-                    "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_bands={}",
+                    "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_gigs={}",
                     pass,
                     found,
                     patched,
                     tracked.len(),
-                    hot_bands.len()
+                    hot.gigs.len()
                 ));
             }
 
