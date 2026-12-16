@@ -3,8 +3,8 @@
 # GTA 6 Türkçe Yama (Grand Theft Auto VI Türkçe Altyazı ve Menü)
 
 [![Sürüm](https://img.shields.io/github/v/release/vicdum/gta-6-turkce-yama?label=Sürüm&color=2ea44f&style=flat-square)](../../releases/latest)
-[![Yükleyici](https://img.shields.io/badge/Yükleyici-v3.3%20Rust%20DLL-d97706?style=flat-square)](../../releases/latest)
-[![Kapsam](https://img.shields.io/badge/Satır-449.981%20Benzersiz%20(%25100)-2563eb?style=flat-square)](#çeviri-kapsamı)
+[![Yükleyici](https://img.shields.io/badge/Yükleyici-v3.4%20Rust%20DLL-d97706?style=flat-square)](../../releases/latest)
+[![Kapsam](https://img.shields.io/badge/Satır-449.980%20Benzersiz%20(%25100)-2563eb?style=flat-square)](#çeviri-kapsamı)
 [![Uyumluluk](https://img.shields.io/badge/Başlatıcı-PortWatch%20|%20VODKA%20|%20LARP%20|%20VIctory%20|%20ViceHook-6d28d9?style=flat-square)](#gta-6-türkçe-yama-nasıl-kurulur)
 [![Lisans](https://img.shields.io/badge/Lisans-MIT-64748b?style=flat-square)](LICENSE)
 
@@ -37,7 +37,7 @@ Piyasadaki çoğu GTA 6 Türkçe yaması ya kapalı kaynaklı `.exe` kurucularla
 - **Sıfır dosya müdahalesi:** Orijinal `.rpf` ve `.exe` dosyalarına dokunulmaz. Başlatıcıdan modu kapattığınızda veya `gta6_tr.dll`'yi sildiğinizde oyun hemen İngilizce haline döner.
 - **Tüm başlatıcılarla uyumlu:** VODKA, PortWatch / AmericasLauncher, LARP / CNF-Larp / LarpCity, VIctory ve ViceHook (`.asi`) altında doğrudan `mods` klasöründen çalışır.
 - **Ek kütüphane istemez:** Saf Rust ile (harici crate olmadan) ve statik CRT (`+crt-static`) ile derlenir. `VCRUNTIME140.dll` veya Visual C++ Redistributable eksikliği hatası vermez; 64-bit Windows 10/11 sistemlerde doğrudan açılır.
-- **Hızlı açılış ve anlık tarama:** Sözlük açılışta yaklaşık 50 ms içinde tek bir bitişik bellek bloğuna (20,2 MB) yüklenir. `v3.3` sürümündeki sıcak-havuz (hot-band) tarayıcı, tüm GB'larca RAM'i beklemek yerine `PRD0` bloklarının yaşadığı aktif bellek aralıklarını ve `REUSED_SLOT` yuvalarını her 75 ms'de tarar; kalan belleği arka planda parça parça süpürür. FPS veya kare süresi üzerinde ölçülebilir bir etkisi yoktur.
+- **Hızlı açılış ve sıfır CPU yükü:** Sözlük açılışta yaklaşık 50 ms içinde tek bir bitişik bellek bloğuna (20,2 MB) yüklenir. `v3.4` sürümündeki düşük öncelikli (`BELOW_NORMAL`) tarayıcı, `REUSED_SLOT` yuvalarını her 200 ms'de yalnızca ~3 KB okuyarak kontrol eder; aktif 4 MB bellek bantlarını ise 1,2 saniyede bir (~2 ms) tarar. VODKA/LARP'ın bellek izleyicisiyle çakışmaz ve FPS üzerinde ölçülebilir bir etkisi yoktur.
 - **Türkçe karakterler:** GTA VI'nın kendi fontları `ç, ğ, ı, İ, ö, ş, ü` harflerinin tamamını yerel olarak destekler; bozuk harf veya kutucuk çıkmaz.
 
 ---

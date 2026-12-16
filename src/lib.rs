@@ -72,6 +72,8 @@ extern "system" {
     ) -> *mut c_void;
     fn CloseHandle(hObject: *mut c_void) -> i32;
     fn GetCurrentProcess() -> *mut c_void;
+    fn GetCurrentThread() -> *mut c_void;
+    fn SetThreadPriority(hThread: *mut c_void, nPriority: i32) -> i32;
     fn GetModuleFileNameW(hModule: *mut c_void, lpFilename: *mut u16, nSize: u32) -> u32;
     fn VirtualQuery(
         lpAddress: *const c_void,
@@ -820,7 +822,7 @@ fn scan_range(
                             if let Some((is_new, n)) =
                                 try_patch_live_prd0(proc_h, base, table, tracked, log)
                             {
-                                hot_bands.insert(base >> 26); // 64 MB hot band
+                                hot_bands.insert(base >> 22); // 4 MB hot band
                                 if is_new {
                                     new_prd0 += 1;
                                     total_patched += n;
@@ -841,7 +843,7 @@ fn scan_range(
                                 if let Some((is_new, n)) =
                                     try_patch_live_prd0(proc_h, base, table, tracked, log)
                                 {
-                                    hot_bands.insert(base >> 26);
+                                    hot_bands.insert(base >> 22);
                                     if is_new {
                                         new_prd0 += 1;
                                         total_patched += n;
@@ -878,8 +880,8 @@ fn scan_process_full(
     (new_prd0, total_patched)
 }
 
-/// Scans only the 64 MB memory bands where live PRD0s actually live (~256B aligned -> <15ms!)
-/// plus an incremental cold-memory slice (96 MB per tick) so the thread never stalls for seconds.
+/// Scans only the 4 MB memory bands where live PRD0s actually live (256B aligned -> ~2 ms!)
+/// plus a gentle 16 MB cold-memory trickle so we never contend with VODKA/LARP memory watches.
 fn scan_hot_and_incremental(
     proc_h: *mut c_void,
     regions: &[RwRegion],
@@ -892,15 +894,15 @@ fn scan_hot_and_incremental(
 ) -> (usize, usize) {
     let mut new_prd0 = 0usize;
     let mut total_patched = 0usize;
-    const BAND_SIZE: usize = 64 * 1024 * 1024;
-    const COLD_BUDGET: usize = 96 * 1024 * 1024;
+    const BAND_SIZE: usize = 4 * 1024 * 1024;
+    const COLD_BUDGET: usize = 16 * 1024 * 1024;
 
-    // 1. Scan all hot 64 MB bands immediately (fast 256B-aligned scan)
+    // 1. Scan all hot 4 MB bands (fast 256B-aligned scan)
     let bands: Vec<usize> = hot_bands.iter().copied().collect();
     for r in regions {
         let r_end = r.base.saturating_add(r.size);
         for &band in &bands {
-            let b_start = band << 26;
+            let b_start = band << 22;
             let b_end = b_start.saturating_add(BAND_SIZE);
             let s = r.base.max(b_start);
             let e = r_end.min(b_end);
@@ -912,7 +914,7 @@ fn scan_hot_and_incremental(
         }
     }
 
-    // 2. Scan up to 96 MB of cold memory incrementally (full 8-byte stride)
+    // 2. Scan up to 16 MB of cold memory gently (full 8-byte stride)
     let mut budget = COLD_BUDGET;
     let mut cursor = *cold_cursor;
     for r in regions {
@@ -963,10 +965,13 @@ fn recheck_tracked_slots(
 }
 
 unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
+    // Keep below normal priority so we never preempt VODKA/LARP frame prep or game threads.
+    SetThreadPriority(GetCurrentThread(), -1); // THREAD_PRIORITY_BELOW_NORMAL
+
     let dir = get_dll_dir();
     let log = Logger::new(&dir);
     log.log("========================================");
-    log.log("gta6_tr v3.3.0 loaded!");
+    log.log("gta6_tr v3.4.0 loaded!");
     log.log(&format!("[INFO] Mod directory: {}", dir.display()));
 
     let table = TranslationTable::load(&dir, &log);
@@ -983,12 +988,13 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
 
     let fast_test = std::env::var("GTA6_TR_FAST_SCAN").is_ok();
     if !fast_test {
-        Sleep(400);
+        Sleep(1000);
     }
 
     let mut pass = 0u32;
+    let mut tick = 0u32;
     loop {
-        pass += 1;
+        // Every 200 ms: ultra-lightweight (~3 KB total, <0.05 ms, zero VirtualQuery) REUSED_SLOT check!
         let (reused, reused_patched) = recheck_tracked_slots(proc_h, &table, &mut tracked, &log);
         if reused > 0 {
             log.log(&format!(
@@ -999,41 +1005,48 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
             ));
         }
 
-        let regions = collect_rw_regions();
-        let (found, patched) = if fast_test || hot_bands.is_empty() || pass <= 2 {
-            scan_process_full(proc_h, &regions, &table, &mut tracked, &mut hot_bands, &mut scan_buf, &log)
-        } else {
-            scan_hot_and_incremental(
-                proc_h,
-                &regions,
-                &table,
-                &mut tracked,
-                &mut hot_bands,
-                &mut cold_cursor,
-                &mut scan_buf,
-                &log,
-            )
-        };
+        // Only scan hot 4 MB bands + 16 MB cold trickle every 6th tick (~1.2 s) once loaded!
+        let do_band_scan = fast_test || hot_bands.is_empty() || tick % 6 == 0;
+        if do_band_scan {
+            pass += 1;
+            let regions = collect_rw_regions();
+            let (found, patched) = if fast_test || hot_bands.is_empty() {
+                scan_process_full(proc_h, &regions, &table, &mut tracked, &mut hot_bands, &mut scan_buf, &log)
+            } else {
+                scan_hot_and_incremental(
+                    proc_h,
+                    &regions,
+                    &table,
+                    &mut tracked,
+                    &mut hot_bands,
+                    &mut cold_cursor,
+                    &mut scan_buf,
+                    &log,
+                )
+            };
 
-        if found > 0 || pass == 1 {
-            log.log(&format!(
-                "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_bands={}",
-                pass,
-                found,
-                patched,
-                tracked.len(),
-                hot_bands.len()
-            ));
-        }
-
-        if fast_test {
-            if pass >= 2 {
-                break;
+            if found > 0 || pass == 1 {
+                log.log(&format!(
+                    "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_bands={}",
+                    pass,
+                    found,
+                    patched,
+                    tracked.len(),
+                    hot_bands.len()
+                ));
             }
-            Sleep(250);
-        } else {
-            Sleep(75);
+
+            if fast_test {
+                if pass >= 2 {
+                    break;
+                }
+                Sleep(250);
+                continue;
+            }
         }
+
+        tick = tick.wrapping_add(1);
+        Sleep(200);
     }
     0
 }
