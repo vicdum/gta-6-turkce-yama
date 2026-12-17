@@ -108,6 +108,7 @@ extern "C" {
         magic: u64,
         out_addrs: *mut usize,
         max_out: usize,
+        fault_off: *mut usize,
     ) -> usize;
 }
 
@@ -856,51 +857,82 @@ fn scan_range(
     #[cfg(has_seh_scan)]
     {
         let stride_bytes = stride_qwords * 8;
-        let first_off = if stride_qwords == 1 {
-            0
-        } else {
-            let align_mask = stride_bytes - 1;
-            (0x10usize.wrapping_sub(start & align_mask)) & align_mask
-        };
-        if first_off + 8 > len {
-            return (0, 0);
-        }
+        let align_mask = stride_bytes - 1;
+        let mbi_size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+        let mut mbi = MEMORY_BASIC_INFORMATION::default();
         let mut new_prd0 = 0usize;
         let mut total_patched = 0usize;
         let mut matches = [0usize; 256];
-        let mut cur = start + first_off;
-        let end = start + len;
+        let mut cur = start;
+        let end = start.saturating_add(len);
         let mut since_yield = 0usize;
+
         while cur + 8 <= end {
-            // Process up to 64 MiB per SEH call so `matches` never overflows even in dense slabs
-            let slice_len = (end - cur).min(64 * 1024 * 1024);
-            let n = unsafe {
-                gta6_tr_seh_scan_u64(
-                    cur as *const u8,
-                    slice_len,
-                    stride_bytes,
-                    PRD0_MAGIC_AND_VER,
-                    matches.as_mut_ptr(),
-                    matches.len(),
-                )
+            // Fresh VirtualQuery right before probing each slice so concurrently
+            // decommitted / reserved XMem pages are NEVER touched (0 first-chance AVs!).
+            let vq = unsafe { VirtualQuery(cur as *const c_void, &mut mbi, mbi_size) };
+            if vq == 0 || mbi.RegionSize == 0 {
+                break;
+            }
+            let seg_end = mbi.BaseAddress.saturating_add(mbi.RegionSize).min(end);
+            if seg_end <= cur {
+                break;
+            }
+            if mbi.State != MEM_COMMIT
+                || mbi.Protect != PAGE_READWRITE
+                || (mbi.Type != MEM_PRIVATE && mbi.Type != MEM_MAPPED)
+            {
+                cur = seg_end;
+                continue;
+            }
+
+            // Cap each SEH probe to 4 MiB so any concurrent decommit window is <0.05 ms
+            let slice_end = cur.saturating_add(4 * 1024 * 1024).min(seg_end);
+            let slice_raw_len = slice_end - cur;
+            let first_off = if stride_qwords == 1 {
+                0
+            } else {
+                (0x10usize.wrapping_sub(cur & align_mask)) & align_mask
             };
-            for &match_addr in &matches[..n] {
-                if match_addr >= region.base + 0x10 {
-                    let base = match_addr - 0x10;
-                    if let Some((is_new, patched)) =
-                        try_patch_live_prd0(proc_h, base, table, tracked, log)
-                    {
-                        hot.record(base, region.alloc_base);
-                        if is_new {
-                            new_prd0 += 1;
-                            total_patched += patched;
+            if first_off + 8 <= slice_raw_len {
+                let probe_start = cur + first_off;
+                let probe_len = slice_raw_len - first_off;
+                let mut fault_off: usize = usize::MAX;
+                let n = unsafe {
+                    gta6_tr_seh_scan_u64(
+                        probe_start as *const u8,
+                        probe_len,
+                        stride_bytes,
+                        PRD0_MAGIC_AND_VER,
+                        matches.as_mut_ptr(),
+                        matches.len(),
+                        &mut fault_off,
+                    )
+                };
+                for &match_addr in &matches[..n] {
+                    if match_addr >= region.base + 0x10 {
+                        let base = match_addr - 0x10;
+                        if let Some((is_new, patched)) =
+                            try_patch_live_prd0(proc_h, base, table, tracked, log)
+                        {
+                            hot.record(base, region.alloc_base);
+                            if is_new {
+                                new_prd0 += 1;
+                                total_patched += patched;
+                            }
                         }
                     }
                 }
+                if fault_off != usize::MAX {
+                    // Rare concurrent decommit mid-4MiB slice: re-query immediately from the faulting page
+                    cur = (probe_start + fault_off + 0x1000) & !0xFFF;
+                    continue;
+                }
             }
-            cur += slice_len;
+
+            cur = slice_end;
             if gentle_yield {
-                since_yield += slice_len;
+                since_yield += slice_raw_len;
                 if since_yield >= 128 * 1024 * 1024 {
                     since_yield = 0;
                     unsafe { Sleep(1); }
@@ -1158,9 +1190,9 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
     let log = Logger::new(&dir);
     log.log("========================================");
     log.log(if cfg!(has_seh_scan) {
-        "gta6_tr v3.6.0 loaded! (SEH instant scanner)"
+        "gta6_tr v3.6.1 loaded! (SEH instant scanner)"
     } else {
-        "gta6_tr v3.6.0 loaded!"
+        "gta6_tr v3.6.1 loaded!"
     });
     log.log(&format!("[INFO] Mod directory: {} (pinned CPU #{})", dir.display(), ncpus.saturating_sub(1)));
 

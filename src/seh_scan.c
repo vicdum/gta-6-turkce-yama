@@ -2,14 +2,14 @@
 #include <stdint.h>
 
 /*
- * MSVC x64 Structured Exception Handling (SEH) aligned u64 scanner.
+ * MSVC x64 Structured Exception Handling (SEH) aligned u64 scanner (v3.6.1).
  *
- * Scans [base, base + len) stepping by `stride` bytes directly in-process
- * without copying gigabytes through ReadProcessMemory. Each 64 KiB slice is
- * wrapped in a zero-cost table-based __try/__except block that ONLY catches
- * EXCEPTION_ACCESS_VIOLATION (0xC0000005), so concurrently uncommitted or
- * guard pages never crash the host process and never interfere with VODKA/RAGE
- * exception handlers.
+ * Scans [base, base + len) stepping by `stride` bytes directly in-process.
+ * Caller pre-validates committed PAGE_READWRITE pages via VirtualQuery right
+ * before each slice; if the title concurrently decommits a page in the rare
+ * microsecond window mid-slice, __except catches EXCEPTION_ACCESS_VIOLATION
+ * and immediately aborts the slice (setting *fault_off) so we never march
+ * across reserved holes or spam host first-chance exception loggers.
  */
 unsigned long __cdecl _exception_code(void);
 
@@ -19,28 +19,28 @@ size_t gta6_tr_seh_scan_u64(
     size_t stride,
     uint64_t magic,
     uintptr_t *out_addrs,
-    size_t max_out
+    size_t max_out,
+    size_t *fault_off
 ) {
+    if (fault_off) {
+        *fault_off = (size_t)-1;
+    }
     if (!base || len < 8 || stride < 8 || !out_addrs || max_out == 0) {
         return 0;
     }
     size_t found = 0;
-    const size_t chunk = 65536;
-    for (size_t c = 0; c < len && found < max_out; c += chunk) {
-        size_t c_end = c + chunk;
-        if (c_end > len) {
-            c_end = len;
-        }
-        __try {
-            for (size_t off = c; off + 8 <= c_end; off += stride) {
-                if (*(const volatile uint64_t *)(base + off) == magic) {
-                    if (found < max_out) {
-                        out_addrs[found++] = (uintptr_t)(base + off);
-                    }
+    size_t off = 0;
+    __try {
+        for (; off + 8 <= len; off += stride) {
+            if (*(const volatile uint64_t *)(base + off) == magic) {
+                if (found < max_out) {
+                    out_addrs[found++] = (uintptr_t)(base + off);
                 }
             }
-        } __except (_exception_code() == 0xC0000005UL ? 1 : 0) {
-            /* Concurrently freed or guard page; safely advance to next 64 KiB slice. */
+        }
+    } __except (_exception_code() == 0xC0000005UL ? 1 : 0) {
+        if (fault_off) {
+            *fault_off = off;
         }
     }
     return found;
