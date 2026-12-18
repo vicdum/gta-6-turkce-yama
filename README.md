@@ -94,14 +94,14 @@ Expand-Archive "$env:USERPROFILE\Downloads\GTA6-Turkce-Yama.zip" "$env:LOCALAPPD
 
 Oyun açıldıktan birkaç saniye sonra `mods` klasöründe `gta6_tr.log` dosyası oluşur. Yüklenen satır sayısını ve yamalanan bellek bloklarını buradan kontrol edebilirsiniz.
 
-### Dosya Doğrulama (SHA-256 — `v1.0.8`)
+### Dosya Doğrulama (SHA-256 — `v1.0.9`)
 
 İndirdiğiniz paketin orijinal ve değiştirilmemiş olduğunu PowerShell üzerinden `Get-FileHash` ile doğrulayabilirsiniz:
 
 | Dosya | Boyut | SHA-256 |
 | :--- | ---: | :--- |
-| `GTA6-Turkce-Yama.zip` | 13.562.731 B | `ece7f8027b12493c4d4f228d6b8e1c4d642e94db9d603f281b3c3b71451f4521` |
-| `gta6_tr.dll` (`v3.6.2`) | 26.511.360 B | `b75e692d09cb0c44ecb51654df732e70087001a30e89ec9ce61c875e682e2efc` |
+| `GTA6-Turkce-Yama.zip` | 13.562.795 B | `0a471def4ab11fffcbcd9c48aa8492e26b312bbe284bbc92f956109beee35417` |
+| `gta6_tr.dll` (`v3.6.2`) | 26.511.360 B | `35e070f45fa3991e7c173f49589349cf3c245038e5755e7d1b77823ff7fb4826` |
 
 ```powershell
 Get-FileHash "$env:LOCALAPPDATA\larp\mods\gta6_tr.dll" -Algorithm SHA256
