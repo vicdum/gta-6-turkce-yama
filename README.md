@@ -7,6 +7,7 @@
 [![Kapsam](https://img.shields.io/badge/Satır-450.175%20Benzersiz%20(%25100)-2563eb?style=flat-square)](#çeviri-kapsamı)
 [![Uyumluluk](https://img.shields.io/badge/Başlatıcı-PortWatch%20|%20VODKA%20|%20LARP%20|%20VIctory%20|%20ViceHook-6d28d9?style=flat-square)](#gta-6-türkçe-yama-nasıl-kurulur)
 [![Web Sayfası](https://img.shields.io/badge/Web-GitHub%20Pages-db2777?style=flat-square)](https://vicdum.github.io/gta-6-turkce-yama/)
+[![Sponsor Clou.TR](assets/sponsor-cloutr.png)](https://clou.tr)
 [![Lisans](https://img.shields.io/badge/Lisans-MIT-64748b?style=flat-square)](LICENSE)
 
 Grand Theft Auto VI (GTA 6 / GTA VI) için açık kaynaklı, ücretsiz ve sansürsüz Türkçe yama. Kurulum sihirbazı (`.exe`) çalıştırmaz, oyunun `.rpf` arşivlerini veya çalıştırılabilir dosyalarını değiştirmez. Tüm menüler, ayar açıklamaları, arayüz metinleri, hikaye görevleri ve açık dünya altyazıları tek bir `gta6_tr.dll` dosyası üzerinden oyun çalışırken bellekte Türkçeleştirilir.
@@ -148,10 +149,18 @@ cargo build --release --features embedded-pack
 
 **GTA 6 Turkish Localization (`gta-6-turkce-yama`)** is an open-source, standalone Rust runtime localization DLL (`.dll` / `.asi`) for **Grand Theft Auto VI** on Windows x64 compatibility layers (**PortWatch / AmericasLauncher**, **VODKA**, **LARP / CNF-Larp / LarpCity**, **VIctory**, and **ViceHook**).
 
-- Single-file drop-in `gta6_tr.dll` with 449,981 hash-indexed Turkish entries embedded (1-click PortWatch auto-install compatible).
+- Single-file drop-in `gta6_tr.dll` with 450,175 hash-indexed Turkish entries embedded (1-click PortWatch auto-install compatible).
 - Non-destructive runtime `PRD0` memory patching; never modifies `.rpf` archives or game binaries.
 - Zero external Rust crates and statically linked MSVC CRT (`+crt-static`) for out-of-the-box compatibility across Windows 10/11 x64.
-- Fast startup (~50 ms) and non-blocking hot-band streaming scanner (75 ms slot recheck + 256B-aligned hot-band scan + incremental cold sweep) for near-instant subtitle and menu patching.
+- Fast startup (~50 ms) and SEH-guarded instant scanner (`v3.6.1`, ~30 ms average latency, zero first-chance AVs) for smooth subtitle and menu patching.
+
+---
+
+## Sponsor
+
+[![Sponsor Clou.TR](assets/sponsor-cloutr.png)](https://clou.tr)
+
+Bu açık kaynak proje [Clou.TR](https://clou.tr) desteğiyle sürdürülmektedir.
 
 ---
 
