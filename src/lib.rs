@@ -110,6 +110,7 @@ extern "C" {
         max_out: usize,
         fault_off: *mut usize,
     ) -> usize;
+    fn gta6_tr_seh_copy(dst: *mut u8, src: *const u8, len: usize) -> i32;
 }
 
 static MODULE_HANDLE: AtomicUsize = AtomicUsize::new(0);
@@ -698,7 +699,19 @@ fn try_patch_live_prd0(
         return None;
     }
 
+    // Bulk-read each string section ONCE (1 syscall per section instead of 100k read_cstr syscalls)
+    let mut str_bufs: Vec<Option<Vec<u8>>> = Vec::with_capacity(str_secs.len());
+    for sec in &str_secs {
+        let mut sbuf = vec![0u8; sec.ssize as usize];
+        if read_mem(proc_h, sec.sptr, &mut sbuf) {
+            str_bufs.push(Some(sbuf));
+        } else {
+            str_bufs.push(None);
+        }
+    }
+
     let mut patched = 0usize;
+    let mut entries_dirty = false;
     let mut final_first_q = first_q;
     let mut final_last_q = last_q;
 
@@ -707,35 +720,66 @@ fn try_patch_live_prd0(
         if table.contains_ptr(ptr) {
             continue;
         }
-        let Some(sec) = str_secs
+        let Some((sec_idx, sec)) = str_secs
             .iter()
-            .find(|s| ptr >= s.sptr && ptr < s.sptr + s.ssize as usize)
+            .enumerate()
+            .find(|(_, s)| ptr >= s.sptr && ptr < s.sptr + s.ssize as usize)
         else {
             continue;
         };
-        let max_rem = (sec.sptr + sec.ssize as usize) - ptr;
-        let Some(raw) = read_cstr(proc_h, ptr, max_rem) else {
-            continue;
+        let rel = ptr - sec.sptr;
+        let raw_opt: Option<&[u8]> = if let Some(Some(sbuf)) = str_bufs.get(sec_idx) {
+            let tail = &sbuf[rel..sbuf.len().min(rel + 4096)];
+            tail.iter().position(|&b| b == 0).map(|nul| &tail[..nul])
+        } else {
+            None
         };
-        if let Some((tr_ptr, tr_len)) = table.get_cstr(&raw) {
+        let fallback_owned;
+        let raw: &[u8] = if let Some(s) = raw_opt {
+            s
+        } else {
+            let max_rem = (sec.sptr + sec.ssize as usize) - ptr;
+            let Some(v) = read_cstr(proc_h, ptr, max_rem) else {
+                continue;
+            };
+            fallback_owned = v;
+            &fallback_owned
+        };
+        if let Some((tr_ptr, tr_len)) = table.get_cstr(raw) {
             if tr_len <= raw.len() {
                 // Overwrite in-place when shorter/equal so already-cached UI pointers update too
-                let slice = unsafe { std::slice::from_raw_parts(tr_ptr as *const u8, tr_len + 1) };
-                if write_mem(proc_h, ptr, slice) {
+                let ok = {
+                    #[cfg(has_seh_scan)]
+                    {
+                        unsafe { gta6_tr_seh_copy(ptr as *mut u8, tr_ptr as *const u8, tr_len + 1) != 0 }
+                    }
+                    #[cfg(not(has_seh_scan))]
+                    {
+                        let slice = unsafe { std::slice::from_raw_parts(tr_ptr as *const u8, tr_len + 1) };
+                        write_mem(proc_h, ptr, slice)
+                    }
+                };
+                if ok {
                     patched += 1;
                 }
             } else {
                 let ptr_u64 = tr_ptr as u64;
-                if write_mem(proc_h, entry_sec.sptr + i * 16 + 8, &ptr_u64.to_le_bytes()) {
-                    patched += 1;
-                    if i == 0 {
-                        final_first_q = ptr_u64;
-                    }
-                    if i == entry_count - 1 {
-                        final_last_q = ptr_u64;
-                    }
+                entries_buf[i * 16 + 8..i * 16 + 16].copy_from_slice(&ptr_u64.to_le_bytes());
+                entries_dirty = true;
+                patched += 1;
+                if i == 0 {
+                    final_first_q = ptr_u64;
+                }
+                if i == entry_count - 1 {
+                    final_last_q = ptr_u64;
                 }
             }
+        }
+    }
+
+    if entries_dirty {
+        if !write_mem(proc_h, entry_sec.sptr, &entries_buf) {
+            return None;
         }
     }
 
@@ -766,7 +810,10 @@ struct RwRegion {
     base: usize,
     alloc_base: usize,
     size: usize,
+    tier: u8, // 0 = XMem title arena (0x10_0000_0000..0x40_0000_0000), 1 = other MEM_PRIVATE, 2 = small MEM_MAPPED
 }
+
+const MAX_MAPPED_SCAN_SIZE: usize = 256 * 1024 * 1024;
 
 fn collect_rw_regions() -> Vec<RwRegion> {
     let mut regions = Vec::with_capacity(256);
@@ -781,14 +828,23 @@ fn collect_rw_regions() -> Vec<RwRegion> {
         }
         let next_addr = mbi.BaseAddress.saturating_add(mbi.RegionSize);
         if mbi.State == MEM_COMMIT
-            && (mbi.Type == MEM_PRIVATE || mbi.Type == MEM_MAPPED)
             && mbi.Protect == PAGE_READWRITE
             && mbi.RegionSize >= 0x1000
+            && (mbi.Type == MEM_PRIVATE
+                || (mbi.Type == MEM_MAPPED && mbi.RegionSize <= MAX_MAPPED_SCAN_SIZE))
         {
+            let tier = if mbi.Type == MEM_MAPPED {
+                2
+            } else if (0x10_0000_0000..0x40_0000_0000).contains(&mbi.BaseAddress) {
+                0
+            } else {
+                1
+            };
             regions.push(RwRegion {
                 base: mbi.BaseAddress,
                 alloc_base: mbi.AllocationBase,
                 size: mbi.RegionSize,
+                tier,
             });
         }
         if next_addr <= addr {
@@ -796,6 +852,8 @@ fn collect_rw_regions() -> Vec<RwRegion> {
         }
         addr = next_addr;
     }
+    // Scan Xbox XMem title arena (tier 0) FIRST, then private heaps (tier 1), then small mapped views (tier 2)
+    regions.sort_unstable_by_key(|r| (r.tier, r.base));
     regions
 }
 
@@ -880,7 +938,8 @@ fn scan_range(
             }
             if mbi.State != MEM_COMMIT
                 || mbi.Protect != PAGE_READWRITE
-                || (mbi.Type != MEM_PRIVATE && mbi.Type != MEM_MAPPED)
+                || !(mbi.Type == MEM_PRIVATE
+                    || (mbi.Type == MEM_MAPPED && mbi.RegionSize <= MAX_MAPPED_SCAN_SIZE))
             {
                 cur = seg_end;
                 continue;
@@ -1176,25 +1235,34 @@ fn recheck_tracked_slots(
 }
 
 unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
-    // Pin to the last logical CPU (E-core on hybrid Intel CPUs) at BELOW_NORMAL priority
-    // so we never compete with P-core game/VODKA threads yet never get starved on NPC loads.
+    // Run across the upper half of logical CPUs (E-cores on hybrid Intel CPUs) at NORMAL
+    // priority so we stay completely off P-core game threads yet never get starved by
+    // VODKA's background decompression/shader workers during loading.
     let th = GetCurrentThread();
-    SetThreadPriority(th, -1); // THREAD_PRIORITY_BELOW_NORMAL
+    SetThreadPriority(th, 0); // THREAD_PRIORITY_NORMAL
     let ncpus = GetActiveProcessorCount(0) as usize;
-    if (2..=64).contains(&ncpus) {
+    let affinity_desc = if (8..=64).contains(&ncpus) {
+        let half = ncpus / 2;
+        let mask = ((1usize << (ncpus - half)) - 1) << half;
+        SetThreadAffinityMask(th, mask);
+        format!("CPUs #{}-#{}", half, ncpus - 1)
+    } else if (2..8).contains(&ncpus) {
         let mask = 1usize << (ncpus - 1);
         SetThreadAffinityMask(th, mask);
-    }
+        format!("CPU #{}", ncpus - 1)
+    } else {
+        "all CPUs".to_string()
+    };
 
     let dir = get_dll_dir();
     let log = Logger::new(&dir);
     log.log("========================================");
     log.log(if cfg!(has_seh_scan) {
-        "gta6_tr v3.6.1 loaded! (SEH instant scanner)"
+        "gta6_tr v3.6.2 loaded! (SEH instant scanner + bulk patcher)"
     } else {
-        "gta6_tr v3.6.1 loaded!"
+        "gta6_tr v3.6.2 loaded!"
     });
-    log.log(&format!("[INFO] Mod directory: {} (pinned CPU #{})", dir.display(), ncpus.saturating_sub(1)));
+    log.log(&format!("[INFO] Mod directory: {} ({})", dir.display(), affinity_desc));
 
     let table = TranslationTable::load(&dir, &log);
     if table.map.is_empty() {
@@ -1240,10 +1308,14 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
         }
 
         pass += 1;
+        let scan_t0 = Instant::now();
         let (found, patched) = if fast_test {
             scan_process_full(proc_h, &cached_regions, 1, false, &table, &mut tracked, &mut hot, &mut scan_buf, &log)
         } else if hot.is_empty() {
-            let (f, p) = scan_process_full(proc_h, &cached_regions, 32, false, &table, &mut tracked, &mut hot, &mut scan_buf, &log);
+            // Fast 2048B-aligned sweep across prioritized XMem / private regions first (~5 ms!).
+            // Every 15th empty pass (~3 s), fall back to 256B stride for any exotic alignment.
+            let stride_q = if pass % 15 == 0 { 32 } else { 256 };
+            let (f, p) = scan_process_full(proc_h, &cached_regions, stride_q, false, &table, &mut tracked, &mut hot, &mut scan_buf, &log);
             if !hot.is_empty() {
                 for r in &cached_regions {
                     seen_regions.insert(r.base, r.size);
@@ -1283,12 +1355,13 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
 
         if found > 0 || pass == 1 {
             log.log(&format!(
-                "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_gigs={}",
+                "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_gigs={}, ms={}",
                 pass,
                 found,
                 patched,
                 tracked.len(),
-                hot.gigs.len()
+                hot.gigs.len(),
+                scan_t0.elapsed().as_millis()
             ));
         }
 

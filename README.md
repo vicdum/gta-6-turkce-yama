@@ -3,7 +3,7 @@
 # GTA 6 Türkçe Yama (Grand Theft Auto VI Türkçe Altyazı ve Menü)
 
 [![Sürüm](https://img.shields.io/github/v/release/vicdum/gta-6-turkce-yama?label=Sürüm&color=2ea44f&style=flat-square)](../../releases/latest)
-[![Yükleyici](https://img.shields.io/badge/Yükleyici-v3.6.1%20Rust%20DLL-d97706?style=flat-square)](../../releases/latest)
+[![Yükleyici](https://img.shields.io/badge/Yükleyici-v3.6.2%20Rust%20DLL-d97706?style=flat-square)](../../releases/latest)
 [![Kapsam](https://img.shields.io/badge/Satır-450.175%20Benzersiz%20(%25100)-2563eb?style=flat-square)](#çeviri-kapsamı)
 [![Uyumluluk](https://img.shields.io/badge/Başlatıcı-PortWatch%20|%20VODKA%20|%20LARP%20|%20VIctory%20|%20ViceHook-6d28d9?style=flat-square)](#gta-6-türkçe-yama-nasıl-kurulur)
 [![Web Sayfası](https://img.shields.io/badge/Web-GitHub%20Pages-db2777?style=flat-square)](https://vicdum.github.io/gta-6-turkce-yama/)
@@ -40,7 +40,7 @@ Piyasadaki çoğu GTA 6 Türkçe yaması ya kapalı kaynaklı `.exe` kurucularla
 - **Sıfır dosya müdahalesi:** Orijinal `.rpf` ve `.exe` dosyalarına dokunulmaz. Başlatıcıdan modu kapattığınızda veya `gta6_tr.dll`'yi sildiğinizde oyun hemen İngilizce haline döner.
 - **Tüm başlatıcılarla uyumlu:** VODKA, PortWatch / AmericasLauncher, LARP / CNF-Larp / LarpCity, VIctory ve ViceHook (`.asi`) altında doğrudan `mods` klasöründen çalışır.
 - **Ek kütüphane istemez:** Saf Rust ile (harici crate olmadan) ve statik CRT (`+crt-static`) ile derlenir. `VCRUNTIME140.dll` veya Visual C++ Redistributable eksikliği hatası vermez; 64-bit Windows 10/11 sistemlerde doğrudan açılır.
-- **Hızlı açılış ve sıfır CPU yükü:** Sözlük açılışta yaklaşık 50 ms içinde tek bir bitişik bellek bloğuna yüklenir. `v3.6.1` sürümündeki SEH korumalı anlık tarayıcı düşük öncelikli (`BELOW_NORMAL`) arka plan iş parçacığında çalışır; yeni görev veya ara sahne metin bloklarını ortalama ~30 ms içinde yakalar ve sıfır first-chance bellek uyarısı üretir. FPS üzerinde ölçülebilir bir etkisi yoktur.
+- **Hızlı açılış ve sıfır CPU yükü:** Sözlük açılışta yaklaşık 50 ms içinde tek bir bitişik bellek bloğuna yüklenir. `v3.6.2` sürümündeki toplu bellek yamalayıcısı ve XMem öncelikli SEH tarayıcısı tüm E-çekirdekler üzerinde çalışır; dev GPU/shader önbellek eşlemelerini atlayarak oyun açıldığı anda tüm menü ve altyazıları milisaniyeler içinde Türkçeleştirir ve sıfır first-chance bellek uyarısı üretir. FPS üzerinde ölçülebilir bir etkisi yoktur.
 - **Türkçe karakterler:** GTA VI'nın kendi fontları `ç, ğ, ı, İ, ö, ş, ü` harflerinin tamamını yerel olarak destekler; bozuk harf veya kutucuk çıkmaz.
 
 ---
@@ -86,14 +86,14 @@ Expand-Archive "$env:USERPROFILE\Downloads\GTA6-Turkce-Yama.zip" "$env:LOCALAPPD
 
 Oyun açıldıktan birkaç saniye sonra `mods` klasöründe `gta6_tr.log` dosyası oluşur. Yüklenen satır sayısını ve yamalanan bellek bloklarını buradan kontrol edebilirsiniz.
 
-### Dosya Doğrulama (SHA-256 — `v1.0.7`)
+### Dosya Doğrulama (SHA-256 — `v1.0.8`)
 
 İndirdiğiniz paketin orijinal ve değiştirilmemiş olduğunu PowerShell üzerinden `Get-FileHash` ile doğrulayabilirsiniz:
 
 | Dosya | Boyut | SHA-256 |
 | :--- | ---: | :--- |
-| `GTA6-Turkce-Yama.zip` | 13.512.433 B | `28d2ea11bd7ff489729f1b3c3665c93d13853f18091327736e8208249d5f4796` |
-| `gta6_tr.dll` (`v3.6.1`) | 26.412.544 B | `16b280f0b5ea11abcc9c1706a45919fdf445e993d4b3904a90123b998db15107` |
+| `GTA6-Turkce-Yama.zip` | 13.562.731 B | `ece7f8027b12493c4d4f228d6b8e1c4d642e94db9d603f281b3c3b71451f4521` |
+| `gta6_tr.dll` (`v3.6.2`) | 26.511.360 B | `b75e692d09cb0c44ecb51654df732e70087001a30e89ec9ce61c875e682e2efc` |
 
 ```powershell
 Get-FileHash "$env:LOCALAPPDATA\larp\mods\gta6_tr.dll" -Algorithm SHA256
@@ -165,7 +165,7 @@ cargo build --release --features embedded-pack
 - Single-file drop-in `gta6_tr.dll` with 450,175 hash-indexed Turkish entries embedded (1-click PortWatch auto-install compatible).
 - Non-destructive runtime `PRD0` memory patching; never modifies `.rpf` archives or game binaries.
 - Zero external Rust crates and statically linked MSVC CRT (`+crt-static`) for out-of-the-box compatibility across Windows 10/11 x64.
-- Fast startup (~50 ms) and SEH-guarded instant scanner (`v3.6.1`, ~30 ms average latency, zero first-chance AVs) for smooth subtitle and menu patching.
+- Fast startup (~50 ms) and XMem-prioritized SEH scanner + bulk patcher (`v3.6.2`, zero first-chance AVs, skips multi-GB GPU/shader cache views) for instant subtitle and menu patching.
 
 ---
 
