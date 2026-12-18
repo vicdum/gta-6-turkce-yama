@@ -17,6 +17,14 @@ Grand Theft Auto VI (GTA 6 / GTA VI) için açık kaynaklı, ücretsiz ve sansü
 
 ---
 
+## Oyun İçi Ekran Görüntüleri
+
+| Harita ve Görev Ekranı | Silah Çarkı | Telefon Haberleri |
+| :---: | :---: | :---: |
+| ![GTA 6 Türkçe Yama harita ve BuckMe görev ekranı](assets/screenshots/3-harita-buckme.jpg) | ![GTA 6 Türkçe Yama silah çarkı](assets/screenshots/2-silah-carki.jpg) | ![GTA 6 Türkçe Yama telefon haber akışı](assets/screenshots/1-telefon-haberler.jpg) |
+
+---
+
 ## Çeviri Kapsamı
 
 Yamada oyunun tüm dil paketlerindeki (`data.rpf`, `story000.rpf`, `shared_minigame000.rpf`) metinler yer alır. Çevirilerde GTA serisinin sokak dili, karakter üslubu ve argosu sansürlenmeden korunmuştur; oyun içi testlerde yakalanan terim hataları (`Kara Gün Fonu`, `Dörtlüler`, `Dipçikler`, `Şarjörler`, `Sakinleştir`, `Vücut Şekli` rehberleri vb.) düzenli olarak düzeltilir.

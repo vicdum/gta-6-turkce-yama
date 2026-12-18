@@ -44,6 +44,11 @@
         "downloadUrl": "https://github.com/vicdum/gta-6-turkce-yama/releases/latest/download/GTA6-Turkce-Yama.zip",
         "codeRepository": "https://github.com/vicdum/gta-6-turkce-yama",
         "image": "https://raw.githubusercontent.com/vicdum/gta-6-turkce-yama/main/assets/banner.png",
+        "screenshot": [
+          "https://raw.githubusercontent.com/vicdum/gta-6-turkce-yama/main/assets/screenshots/3-harita-buckme.jpg",
+          "https://raw.githubusercontent.com/vicdum/gta-6-turkce-yama/main/assets/screenshots/2-silah-carki.jpg",
+          "https://raw.githubusercontent.com/vicdum/gta-6-turkce-yama/main/assets/screenshots/1-telefon-haberler.jpg"
+        ],
         "description": "Grand Theft Auto VI (GTA 6) için .rpf ve .exe dosyalarını bozmadan bellek üzerinden çalışan, 450.175 benzersiz satırlık ücretsiz, sansürsüz ve açık kaynaklı Türkçe altyazı ve menü yaması.",
         "offers": {
           "@type": "Offer",
@@ -216,6 +221,17 @@
       display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
       gap: 14px;
     }
+    .gallery {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px;
+    }
+    .shot {
+      margin: 0; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; overflow: hidden; transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .shot:hover { transform: translateY(-2px); border-color: var(--cyan); }
+    .shot img { width: 100%; height: auto; display: block; aspect-ratio: 16 / 9; object-fit: cover; }
+    .shot figcaption { padding: 10px 12px; font-size: 0.88rem; color: var(--muted); }
     .card {
       background: var(--surface); border: 1px solid var(--border);
       border-radius: 12px; padding: 18px;
@@ -277,6 +293,7 @@
         <span>GTA 6 Türkçe Yama</span>
       </a>
       <nav aria-label="Bölümler">
+        <a href="#goruntuler">Görseller</a>
         <a href="#kurulum">Kurulum</a>
         <a href="#kapsam">Çeviri Kapsamı</a>
         <a href="#farklar">Teknik Farklar</a>
@@ -327,6 +344,31 @@
             <strong>MIT Açık Kaynak</strong>
             <span>Ücretsiz · Şeffaf kaynak kodu</span>
           </div>
+        </div>
+      </section>
+
+      <section id="goruntuler">
+        <h2>Oyun İçi Ekran Görüntüleri</h2>
+        <p>Gerçek oyun içi Türkçe harita, görev hedefleri, BuckMe arayüzü, silah çarkı ve telefon haberleri önizlemesi (tam boyut için görsellere tıklayabilirsiniz):</p>
+        <div class="gallery">
+          <figure class="shot">
+            <a href="https://raw.githubusercontent.com/vicdum/gta-6-turkce-yama/main/assets/screenshots/3-harita-buckme.jpg" target="_blank" rel="noopener">
+              <img src="https://raw.githubusercontent.com/vicdum/gta-6-turkce-yama/main/assets/screenshots/3-harita-buckme.jpg" alt="GTA 6 Türkçe Yama harita, hikaye görevleri ve BuckMe arayüzü" width="1920" height="1080" loading="lazy">
+            </a>
+            <figcaption>Harita, Hikaye Görevleri ve BuckMe Arayüzü</figcaption>
+          </figure>
+          <figure class="shot">
+            <a href="https://raw.githubusercontent.com/vicdum/gta-6-turkce-yama/main/assets/screenshots/2-silah-carki.jpg" target="_blank" rel="noopener">
+              <img src="https://raw.githubusercontent.com/vicdum/gta-6-turkce-yama/main/assets/screenshots/2-silah-carki.jpg" alt="GTA 6 Türkçe Yama silah çarkı ve silah özellikleri" width="1920" height="1080" loading="lazy">
+            </a>
+            <figcaption>Silah Çarkı ve Ekipman Menüsü</figcaption>
+          </figure>
+          <figure class="shot">
+            <a href="https://raw.githubusercontent.com/vicdum/gta-6-turkce-yama/main/assets/screenshots/1-telefon-haberler.jpg" target="_blank" rel="noopener">
+              <img src="https://raw.githubusercontent.com/vicdum/gta-6-turkce-yama/main/assets/screenshots/1-telefon-haberler.jpg" alt="GTA 6 Türkçe Yama telefon ve Leonida Günlüğü haber akışı" width="1920" height="1080" loading="lazy">
+            </a>
+            <figcaption>Telefon Uygulamaları ve Leonida Günlüğü</figcaption>
+          </figure>
         </div>
       </section>
 
