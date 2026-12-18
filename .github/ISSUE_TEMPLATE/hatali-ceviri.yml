@@ -1,0 +1,54 @@
+name: "Hatalı veya Eksik Çeviri Bildirimi"
+description: "Oyun içinde İngilizce kalan, garip veya hatalı çevrilmiş bir metin bildirin."
+title: "[Çeviri] "
+labels: ["ceviri"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Bildirdiğiniz satırlar sonraki sürüme eklenir. Mümkünse ekran görüntüsü paylaşmanız düzeltmeyi çok hızlandırır.
+
+  - type: input
+    id: current_text
+    attributes:
+      label: "Ekranda görünen metin"
+      description: "Oyunda şu an gördüğünüz hatalı Türkçe veya İngilizce kalmış ifade."
+      placeholder: "Örn: Checking Account / Kendine dikkat et"
+    validations:
+      required: true
+
+  - type: input
+    id: suggested_text
+    attributes:
+      label: "Önerilen Türkçe düzeltme (isteğe bağlı)"
+      placeholder: "Örn: Vadesiz Hesap / Kendine Gönder"
+
+  - type: dropdown
+    id: location
+    attributes:
+      label: "Nerede görünüyor?"
+      options:
+        - "Ana Menü / Ayarlar"
+        - "HUD / Görev Hedefi / Eğitim İpucu"
+        - "Hikaye Görevi Diyaloğu / Ara Sahne"
+        - "Açık Dünya NPC Konuşması"
+        - "Telefon / BuckMe / WAiNK / Uygulama"
+        - "Dükkan / Araç / Silah / Eşya"
+        - "Diğer"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: "Yama sürümü"
+      placeholder: "Örn: v1.0.7"
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: "Ek bilgi ve ekran görüntüsü"
+      description: "Hangi görevde veya sahnede denk geldiğinizi yazabilir, ekran görüntüsünü buraya sürükleyip bırakabilirsiniz."
+      placeholder: "Ekran görüntüsünü buraya yapıştırabilirsiniz..."

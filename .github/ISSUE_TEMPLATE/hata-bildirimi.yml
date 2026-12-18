@@ -1,0 +1,41 @@
+name: "Kurulum veya Teknik Sorun"
+description: "Yama yüklenmiyor, çeviriler görünmüyor veya başlatıcıda hata alıyorsanız buradan bildirin."
+title: "[Sorun] "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: launcher
+    attributes:
+      label: "Kullandığınız başlatıcı / port"
+      options:
+        - "PortWatch / AmericasLauncher"
+        - "VODKA"
+        - "LARP / CNF-Larp / LarpCity"
+        - "VIctory"
+        - "ViceHook (.asi)"
+        - "Diğer"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: "Yama ve başlatıcı sürümü"
+      placeholder: "Örn: Yama v1.0.7, VODKA v0.7.7"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Sorunu kısaca açıklayın"
+      description: "Ne yaptınız, ne oldu ve ne olmasını bekliyordunuz?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "gta6_tr.log içeriği (varsa)"
+      description: "mods klasöründeki gta6_tr.log dosyasının içeriğini buraya yapıştırabilirsiniz."
+      render: text

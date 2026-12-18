@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "Genel Sorular ve Tartışmalar (Discussions)"
+    url: https://github.com/vicdum/gta-6-turkce-yama/discussions
+    about: "Kurulum soruları, çeviri önerileri veya genel sohbet için Discussions bölümünü kullanabilirsiniz."
+  - name: "Web Sayfası ve Kurulum Rehberi"
+    url: https://vicdum.github.io/gta-6-turkce-yama/
+    about: "Güncel sürüm indirme bağlantısı ve adım adım başlatıcı kurulum rehberi."
