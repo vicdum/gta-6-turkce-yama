@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://vicdum.github.io/gta-6-turkce-yama/sitemap.xml
