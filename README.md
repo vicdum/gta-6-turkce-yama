@@ -158,9 +158,15 @@ cargo build --release --features embedded-pack
 
 ## Sponsor
 
-[![Sponsor Clou.TR](assets/sponsor-cloutr.png)](https://clou.tr)
+<a href="https://clou.tr" target="_blank" rel="noopener">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/sponsor-cloutr-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/sponsor-cloutr-light.png">
+    <img alt="Bu projenin sponsoru Clou.TR — Türkiye merkezli hosting, sunucu ve alan adı" src="assets/sponsor-cloutr-dark.png" width="600">
+  </picture>
+</a>
 
-Bu açık kaynak proje [Clou.TR](https://clou.tr) desteğiyle sürdürülmektedir.
+Bu açık kaynak proje [Clou.TR](https://clou.tr) (Türkiye merkezli hosting, sunucu ve alan adı) desteğiyle sürdürülmektedir.
 
 ---
 
