@@ -68,6 +68,8 @@ PortWatch kataloğundan **GTAVI Turkce Yama** sayfasını açıp **Install / Yü
 3. ZIP içindeki **`gta6_tr.dll`** dosyasını bu klasöre atın.
 4. VODKA'ya dönüp **Refresh** yapın, `gta6_tr.dll` modunu aktif edin ve oyunu başlatın.
 
+> **VODKA `v0.8.x` / AmericasLauncher Notu:** `%LOCALAPPDATA%\larp\mods` klasöründe olmasına rağmen oyun İngilizce açılırsa (başlatıcı `LARP_MODS_DIR` değişkenini aktarmadıysa), `gta6_tr.dll` dosyasını doğrudan `vodka.exe`'nin yanındaki `mods` klasörüne de kopyalayın (ör. `%LOCALAPPDATA%\AmericasLauncher\sources\vodka\target\release\mods\gta6_tr.dll`). VODKA bu klasörü her açılışta otomatik tarar.
+
 ### LARP / CNF-Larp / LarpCity
 
 1. `Win + R` ile `%LOCALAPPDATA%\larp\mods` klasörünü açın (yoksa oluşturun).
