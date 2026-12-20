@@ -3,17 +3,17 @@
 # GTA 6 Türkçe Yama (Grand Theft Auto VI Türkçe Altyazı ve Menü)
 
 [![Sürüm](https://img.shields.io/github/v/release/vicdum/gta-6-turkce-yama?label=Sürüm&color=2ea44f&style=flat-square)](../../releases/latest)
-[![Yükleyici](https://img.shields.io/badge/Yükleyici-v3.6.2%20Rust%20DLL-d97706?style=flat-square)](../../releases/latest)
+[![Yükleyici](https://img.shields.io/badge/Yükleyici-v3.7.0%20Rust%20DLL%20%2B%20.so-d97706?style=flat-square)](../../releases/latest)
 [![Kapsam](https://img.shields.io/badge/Satır-450.175%20Benzersiz%20(%25100)-2563eb?style=flat-square)](#çeviri-kapsamı)
-[![Uyumluluk](https://img.shields.io/badge/Başlatıcı-PortWatch%20|%20VODKA%20|%20LARP%20|%20VIctory%20|%20ViceHook-6d28d9?style=flat-square)](#gta-6-türkçe-yama-nasıl-kurulur)
+[![Uyumluluk](https://img.shields.io/badge/Başlatıcı-PortWatch%20|%20PengVIn%20(Linux)%20|%20VODKA%20|%20LARP%20|%20VIctory%20|%20ViceHook-6d28d9?style=flat-square)](#gta-6-türkçe-yama-nasıl-kurulur)
 [![Web Sayfası](https://img.shields.io/badge/Web-GitHub%20Pages-db2777?style=flat-square)](https://vicdum.github.io/gta-6-turkce-yama/)
 [![Sponsor Clou.TR](assets/sponsor-cloutr.png)](https://clou.tr)
 [![Lisans](https://img.shields.io/badge/Lisans-MIT-64748b?style=flat-square)](LICENSE)
 
-Grand Theft Auto VI (GTA 6 / GTA VI) için açık kaynaklı, ücretsiz ve sansürsüz Türkçe yama. Kurulum sihirbazı (`.exe`) çalıştırmaz, oyunun `.rpf` arşivlerini veya çalıştırılabilir dosyalarını değiştirmez. Tüm menüler, ayar açıklamaları, arayüz metinleri, hikaye görevleri ve açık dünya altyazıları tek bir `gta6_tr.dll` dosyası üzerinden oyun çalışırken bellekte Türkçeleştirilir.
+Grand Theft Auto VI (GTA 6 / GTA VI) için açık kaynaklı, ücretsiz ve sansürsüz Türkçe yama. Kurulum sihirbazı (`.exe`) çalıştırmaz, oyunun `.rpf` arşivlerini veya çalıştırılabilir dosyalarını değiştirmez. Tüm menüler, ayar açıklamaları, arayüz metinleri, hikaye görevleri ve açık dünya altyazıları **Windows**'ta tek bir `gta6_tr.dll`, **Linux (PengVIn)**'da ise yerel `libgta6_tr.so` (PengVIn ABI v1) modülü üzerinden oyun çalışırken bellekte Türkçeleştirilir.
 
 **Web sayfası ve kurulum rehberi:** [vicdum.github.io/gta-6-turkce-yama](https://vicdum.github.io/gta-6-turkce-yama/)  
-**İndirme:** PortWatch / AmericasLauncher üzerinden tek tıkla kurabilir ya da [Releases](../../releases/latest) sayfasından `GTA6-Turkce-Yama.zip` (~13 MB) paketini indirip içindeki tek dosya olan `gta6_tr.dll`'yi `mods` klasörüne bırakabilirsiniz.
+**İndirme:** Windows için PortWatch / AmericasLauncher üzerinden tek tıkla kurabilir ya da [Releases](../../releases/latest) sayfasından `GTA6-Turkce-Yama.zip` (~13 MB) paketini indirebilirsiniz. **Linux / PengVIn** kullanıcıları için aynı sürümde hazır `GTA6-Turkce-Yama-PengVIn-Linux.zip` (~13,6 MB) paketi yer alır.
 
 ---
 
@@ -35,7 +35,7 @@ Yamada oyunun tüm dil paketlerindeki (`data.rpf`, `story000.rpf`, `shared_minig
 | Arayüz ve Sistem | HUD, görev hedefleri, eğitim ipuçları, telefon uygulamaları, silah/araç/eşya açıklamaları | 23.436 | Tamamlandı |
 | Ana Hikaye | Jason ve Lucia görev diyalogları, telefon konuşmaları, ara sahne altyazıları | 200.089 | Tamamlandı |
 | Açık Dünya | NPC konuşmaları, VCPD polis telsizi, WAiNK paylaşımları, dükkanlar ve mini oyunlar | 224.619 | Tamamlandı |
-| QA Düzeltmeleri ve Eksik Görev/Diyaloglar | Oyun içi test düzeltmeleri, kaymış satır onarımları, BuckMe bankacılık arayüzü ve Vücut Şekli rehberleri | 1.214+ | v1.0.7 |
+| QA Düzeltmeleri ve Eksik Görev/Diyaloglar | Oyun içi test düzeltmeleri, kaymış satır onarımları, BuckMe bankacılık arayüzü ve Vücut Şekli rehberleri | 1.290+ | v1.0.10 |
 | **Toplam** | **Tüm oyun (~575.000+ toplam oyun girdisi)** | **450.175** | **%100** |
 
 ---
@@ -44,11 +44,11 @@ Yamada oyunun tüm dil paketlerindeki (`data.rpf`, `story000.rpf`, `shared_minig
 
 Piyasadaki çoğu GTA 6 Türkçe yaması ya kapalı kaynaklı `.exe` kurucularla gelir ya da `winmm.dll` proxy'si / `.rpf` dosya değişimi gerektirir. Bu projede farklı bir yol izlendi:
 
-- **Tek dosya (`gta6_tr.dll`):** 450.175 satırlık çeviri sözlüğü, 64-bit FNV-1a hash indeksli ikili paket olarak doğrudan DLL içine gömülüdür. Ek veri dosyası, font yaması veya ayrı kurulum aracı gerekmez.
-- **Sıfır dosya müdahalesi:** Orijinal `.rpf` ve `.exe` dosyalarına dokunulmaz. Başlatıcıdan modu kapattığınızda veya `gta6_tr.dll`'yi sildiğinizde oyun hemen İngilizce haline döner.
-- **Tüm başlatıcılarla uyumlu:** VODKA, PortWatch / AmericasLauncher, LARP / CNF-Larp / LarpCity, VIctory ve ViceHook (`.asi`) altında doğrudan `mods` klasöründen çalışır.
-- **Ek kütüphane istemez:** Saf Rust ile (harici crate olmadan) ve statik CRT (`+crt-static`) ile derlenir. `VCRUNTIME140.dll` veya Visual C++ Redistributable eksikliği hatası vermez; 64-bit Windows 10/11 sistemlerde doğrudan açılır.
-- **Hızlı açılış ve sıfır CPU yükü:** Sözlük açılışta yaklaşık 50 ms içinde tek bir bitişik bellek bloğuna yüklenir. `v3.6.2` sürümündeki toplu bellek yamalayıcısı ve XMem öncelikli SEH tarayıcısı tüm E-çekirdekler üzerinde çalışır; dev GPU/shader önbellek eşlemelerini atlayarak oyun açıldığı anda tüm menü ve altyazıları milisaniyeler içinde Türkçeleştirir ve sıfır first-chance bellek uyarısı üretir. FPS üzerinde ölçülebilir bir etkisi yoktur.
+- **Windows'ta tek dosya (`gta6_tr.dll`), Linux'ta yerel PengVIn modu (`libgta6_tr.so`):** Windows sürümünde 450.175 satırlık çeviri sözlüğü 64-bit FNV-1a hash indeksli paket olarak doğrudan DLL içine gömülüdür. Linux'ta ise PengVIn'in yerel mod ABI'sine (`pengvin_mod_entry`, `glibc >= 2.34`) uyumlu `libgta6_tr.so` ve `gta6_tr.trbin` tek paket klasöründe gelir.
+- **Sıfır dosya müdahalesi:** Orijinal `.rpf` ve `.exe` dosyalarına dokunulmaz. Başlatıcıdan modu kapattığınızda (PengVIn'de oyun içi **Ayarlar → PengVIn → Mods** üzerinden bile) veya dosyayı kaldırdığınızda oyun hemen İngilizce haline döner.
+- **Tüm Windows ve Linux başlatıcılarıyla uyumlu:** **PengVIn (Linux — yerel `.so`)**, VODKA, PortWatch / AmericasLauncher, LARP / CNF-Larp / LarpCity, VIctory ve ViceHook (`.asi`) altında doğrudan çalışır.
+- **Ek kütüphane istemez:** Saf Rust ile (harici crate olmadan) derlenir. Windows'ta statik CRT (`+crt-static`) kullanır (`VCRUNTIME140.dll` istemez), Linux'ta `ubuntu-22.04` üzerinde derlenerek `glibc 2.34` uyumluluğu sunar (SteamOS, Arch, CachyOS, Bazzite, Fedora, Ubuntu 22.04+).
+- **Hızlı açılış ve sıfır CPU yükü:** Sözlük açılışta yaklaşık 50 ms içinde tek bir bitişik bellek bloğuna yüklenir. `v3.7.0` sürümündeki 1 GiB sıcak dilim odaklı tarayıcı, sıfır sistem çağrılı SEH / `run_guarded` yuva kontrolü ve 25 ms sıcak yoklama döngüsü sayesinde yeni yüklenen ara sahne ve diyalog blokları ~19 ms içinde yakalanır; sıfır first-chance bellek uyarısı üretir ve FPS üzerinde ölçülebilir bir etkisi yoktur.
 - **Türkçe karakterler:** GTA VI'nın kendi fontları `ç, ğ, ı, İ, ö, ş, ü` harflerinin tamamını yerel olarak destekler; bozuk harf veya kutucuk çıkmaz.
 
 ---
@@ -60,6 +60,18 @@ Piyasadaki çoğu GTA 6 Türkçe yaması ya kapalı kaynaklı `.exe` kurucularla
 PortWatch kataloğundan **GTAVI Turkce Yama** sayfasını açıp **Install / Yükle** butonuna tıklamanız yeterlidir. Paket otomatik olarak seçili başlatıcının `mods` klasörüne kurulur.
 
 > Daha önce eski bir sürümü elle kopyaladıysanız AmericasLauncher mevcut dosyanın üzerine yazmaz; güncellemeden önce `mods` klasöründeki eski `gta6_tr.dll` (ve varsa `gta6_tr.trbin`) dosyasını silip tekrar kurun.
+
+### PengVIn (Linux — Yerel `.so` Mod Paketi)
+
+1. [Releases](../../releases/latest) sayfasından **`GTA6-Turkce-Yama-PengVIn-Linux.zip`** (~13,6 MB) paketini indirin.
+2. Arşivin içindeki **`gta6-turkce-yama/`** klasörünü (`mod.toml`, `libgta6_tr.so`, `gta6_tr.trbin`, `icon.png`, `README.md`, `images/`) PengVIn mod klasörüne çıkarın (`~/.config/PengVIn/config.toml` içindeki `[title] mods` dizini):
+   ```bash
+   unzip -o GTA6-Turkce-Yama-PengVIn-Linux.zip -d /pengvin/mods/yolunuz
+   ```
+3. PengVIn Launcher → **Mods** sekmesinde **GTA VI Türkçe Yama** modunun aktif olduğunu doğrulayıp oyunu başlatın.
+4. Oyun açıkken **Duraklat → Ayarlar → PengVIn → Mods** menüsünden **Türkçe Yama Aktif** seçeneğini anlık olarak açıp kapatabilirsiniz.
+
+> `libgta6_tr.so`, PengVIn ABI v1 (`pengvin_mod_entry`) ile yerel olarak çalışır; bellek yazmalarını PengVIn'in VRAM tutarlılık katmanı (`host->memory.write`) ve korumalı okuma (`host->memory_ext.run_guarded`) API'si üzerinden yapar.
 
 ### VODKA (`skuza-oss/vodka`)
 
@@ -96,14 +108,17 @@ Expand-Archive "$env:USERPROFILE\Downloads\GTA6-Turkce-Yama.zip" "$env:LOCALAPPD
 
 Oyun açıldıktan birkaç saniye sonra `mods` klasöründe `gta6_tr.log` dosyası oluşur. Yüklenen satır sayısını ve yamalanan bellek bloklarını buradan kontrol edebilirsiniz.
 
-### Dosya Doğrulama (SHA-256 — `v1.0.9`)
+### Dosya Doğrulama (SHA-256 — `v1.0.10`)
 
-İndirdiğiniz paketin orijinal ve değiştirilmemiş olduğunu PowerShell üzerinden `Get-FileHash` ile doğrulayabilirsiniz:
+İndirdiğiniz paketin orijinal ve değiştirilmemiş olduğunu PowerShell (`Get-FileHash`) veya Linux (`sha256sum`) üzerinden doğrulayabilirsiniz:
 
-| Dosya | Boyut | SHA-256 |
-| :--- | ---: | :--- |
-| `GTA6-Turkce-Yama.zip` | 13.562.795 B | `0a471def4ab11fffcbcd9c48aa8492e26b312bbe284bbc92f956109beee35417` |
-| `gta6_tr.dll` (`v3.6.2`) | 26.511.360 B | `35e070f45fa3991e7c173f49589349cf3c245038e5755e7d1b77823ff7fb4826` |
+| Dosya | Platform | Boyut | SHA-256 |
+| :--- | :--- | ---: | :--- |
+| `GTA6-Turkce-Yama.zip` | Windows (Tek DLL) | 13.519.139 B | `648c90d45e16c22cd793d49efa1c86dea164ba83336ec476a50d538b0ce27ab8` |
+| `gta6_tr.dll` (`v3.7.0`) | Windows x64 | 26.424.832 B | `75b9c7151fe4b446be888e0cc3768acfbe80b487d0eb7f8eb790b78de6d48acf` |
+| `GTA6-Turkce-Yama-PengVIn-Linux.zip` | Linux (PengVIn) | 14.295.150 B | `92374721fd30faf8d369d39821d884322b00bd1e43c5ad6c46c65d2f943cd33c` |
+| `libgta6_tr.so` (`v3.7.0`) | Linux x86_64 (`glibc 2.34`) | 402.648 B | `d06a15a1267fc463e66d0e67ca23f6624373d8cce34ceeeec92887369e7efb25` |
+| `gta6_tr.trbin` | Ortak Sözlük | 26.205.846 B | `a469efebe38ad7e2e2fc4200d2455772e6497d8d3b54d41a700f7e399d404e17` |
 
 ```powershell
 Get-FileHash "$env:LOCALAPPDATA\larp\mods\gta6_tr.dll" -Algorithm SHA256
@@ -128,7 +143,7 @@ Oyundaki belirli kelimeleri kendi tercihinize göre değiştirmek isterseniz `mo
 ## Sık Sorulan Sorular
 
 ### GTA 6 Türkçe Yama ücretsiz ve güvenli mi?
-Evet. Proje MIT lisansıyla tamamen ücretsiz ve açık kaynaklıdır. `gta6_tr.dll` dosyasının tüm kaynak kodu bu depodaki [`src/lib.rs`](src/lib.rs) dosyasındadır; kapalı `.exe` kurucu veya arka planda çalışan ek servis içermez.
+Evet. Proje MIT lisansıyla tamamen ücretsiz ve açık kaynaklıdır. Windows ve Linux (PengVIn) yükleyicilerinin tüm kaynak kodu bu depodaki [`src/`](src/) dizinindedir (`src/tr.rs`, `src/win.rs`, `src/pengvin.rs`, `src/seh_scan.c`); kapalı `.exe` kurucu veya arka planda çalışan ek servis içermez.
 
 ### Orijinal oyun dosyalarım zarar görür mü, yamayı nasıl kaldırırım?
 Oyun dosyalarına hiç yazma yapılmaz. Başlatıcıdan `gta6_tr.dll` modunu kapatmanız ya da `mods` klasöründen silmeniz yamayı tamamen kaldırmak için yeterlidir.
@@ -140,7 +155,7 @@ Hayır. GTA VI yerel fontları `ç, ğ, ı, İ, ö, ş, ü` karakterlerinin heps
 Olmaz. Çeviri tablosu oyun başlarken bir kez belleğe alınır (~52 ms), arka planda yalnızca metin bloğu işaretçileri güncellenir. Ekran kartına ek yük binmez.
 
 ### Görev veya ara sahne değişince altyazılar İngilizceye döner mi?
-Hayır. Yükleyici, oyunun akış (streaming) belleğinde aynı yuvaya yeni bir görev veya telefon konuşması bloğu geldiğinde (`REUSED_SLOT`) 100 ms içinde bunu algılayıp tekrar Türkçeleştirir.
+Hayır. `v3.7.0` yükleyicisi, oyunun akış (streaming) belleğinde aynı yuvaya yeni bir görev veya telefon konuşması bloğu geldiğinde (`REUSED_SLOT`) 25 ms içinde bunu algılayıp sıfır sistem çağrılı okuma ile tekrar Türkçeleştirir.
 
 ### Hatalı veya garip bir çeviri görürsem nereye bildirebilirim?
 GitHub **Issues** sekmesinden hatalı satırı (mümkünse ekran görüntüsüyle) paylaşabilirsiniz. Bildirilen satırlar sonraki sürüme eklenir.
@@ -149,15 +164,21 @@ GitHub **Issues** sekmesinden hatalı satırı (mümkünse ekran görüntüsüyl
 
 ## Kaynak Koddan Derleme
 
-Sadece Rust (`x86_64-pc-windows-msvc`) kurulu olması yeterlidir; harici bağımlılık yoktur:
+Harici Rust bağımlılığı yoktur; Windows (`x86_64-pc-windows-msvc`) ve Linux (`x86_64-unknown-linux-gnu`) için doğrudan derlenir:
 
 ```powershell
+# Windows (gta6_tr.dll — +crt-static aktif)
 git clone https://github.com/vicdum/gta-6-turkce-yama.git
 cd gta-6-turkce-yama
 cargo build --release
 ```
 
-Derlenen dosya `target\release\gta6_tr.dll` konumunda oluşur (`.cargo/config.toml` ile `+crt-static` aktiftir).
+```bash
+# Linux — PengVIn ABI v1 (target/release/libgta6_tr.so)
+cargo build --release
+gcc -O2 -Wall -Wextra tests/pengvin_abi_test.c -o /tmp/pengvin_abi_test -ldl
+/tmp/pengvin_abi_test target/release/libgta6_tr.so
+```
 
 Kendi `.tsv` veya `.json` çeviri dosyalarınızdan telifsiz `gta6_tr.trbin` paketi üretmek ve tek-DLL sürümü derlemek için:
 
@@ -170,12 +191,13 @@ cargo build --release --features embedded-pack
 
 ## English Overview
 
-**GTA 6 Turkish Localization (`gta-6-turkce-yama`)** is an open-source, standalone Rust runtime localization DLL (`.dll` / `.asi`) for **Grand Theft Auto VI** on Windows x64 compatibility layers (**PortWatch / AmericasLauncher**, **VODKA**, **LARP / CNF-Larp / LarpCity**, **VIctory**, and **ViceHook**).
+**GTA 6 Turkish Localization (`gta-6-turkce-yama`)** is an open-source, standalone Rust runtime localization mod for **Grand Theft Auto VI** on both **Windows x64** (`.dll` / `.asi` for **PortWatch / AmericasLauncher**, **VODKA**, **LARP / CNF-Larp / LarpCity**, **VIctory**, and **ViceHook**) and **Linux x86_64** (native **PengVIn ABI v1** `libgta6_tr.so`).
 
-- Single-file drop-in `gta6_tr.dll` with 450,175 hash-indexed Turkish entries embedded (1-click PortWatch auto-install compatible).
+- **Windows:** Single-file drop-in `gta6_tr.dll` with 450,175 hash-indexed Turkish entries embedded (1-click PortWatch auto-install compatible).
+- **Linux (PengVIn):** Native `libgta6_tr.so` (`pengvin_mod_entry`, `glibc >= 2.34`) packaged with `mod.toml`, `gta6_tr.trbin`, icon, and screenshots — supports `host->memory_ext.run_guarded`, VRAM-coherent `host->memory.write`, and live toggle under **Pause → Settings → PengVIn → Mods**.
 - Non-destructive runtime `PRD0` memory patching; never modifies `.rpf` archives or game binaries.
-- Zero external Rust crates and statically linked MSVC CRT (`+crt-static`) for out-of-the-box compatibility across Windows 10/11 x64.
-- Fast startup (~50 ms) and XMem-prioritized SEH scanner + bulk patcher (`v3.6.2`, zero first-chance AVs, skips multi-GB GPU/shader cache views) for instant subtitle and menu patching.
+- Zero external Rust crates; statically linked MSVC CRT (`+crt-static`) on Windows and clean `ubuntu-22.04` CI builds on Linux.
+- Fast startup (~50 ms) and 1 GiB hot-slab scanner + zero-syscall SEH / guarded slot tracker (`v3.7.0`, ~19 ms scans, 25 ms hot polling, zero first-chance AVs).
 
 ---
 
