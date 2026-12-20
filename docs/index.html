@@ -36,7 +36,7 @@
         "alternateName": ["GTA VI Türkçe Yama", "gta-6-turkce-yama"],
         "applicationCategory": "GameApplication",
         "operatingSystem": "Windows 10, Windows 11 (64-bit), Linux (x86_64 — PengVIn)",
-        "softwareVersion": "1.0.10",
+        "softwareVersion": "1.1.0",
         "inLanguage": "tr",
         "isAccessibleForFree": true,
         "license": "https://opensource.org/licenses/MIT",
@@ -314,7 +314,7 @@
 
         <div class="cta-row">
           <a class="btn btn-primary" href="https://github.com/vicdum/gta-6-turkce-yama/releases/latest/download/GTA6-Turkce-Yama.zip">
-            Windows İndir (v1.0.10 · ~13 MB)
+            Windows İndir (v1.1.0 · ~13 MB)
           </a>
           <a class="btn btn-secondary" href="https://github.com/vicdum/gta-6-turkce-yama/releases/latest/download/GTA6-Turkce-Yama-PengVIn-Linux.zip">
             PengVIn Linux İndir (.so · ~13,6 MB)
@@ -336,7 +336,7 @@
             <span>Benzersiz Türkçe satır (%100)</span>
           </div>
           <div class="stat">
-            <strong>v1.0.10 / v3.7.0</strong>
+            <strong>v1.1.0 / v3.7.0</strong>
             <span>25 ms sıcak tarama · 0 AV</span>
           </div>
           <div class="stat">
@@ -414,13 +414,14 @@
           </div>
 
           <div class="card">
-            <span class="badge">LARP / VIctory</span>
-            <h3>LARP, CNF-Larp, LarpCity &amp; VIctory</h3>
-            <ol>
-              <li><code>Win + R</code> ile <code>%LOCALAPPDATA%\larp\mods</code> (VIctory için <code>%LOCALAPPDATA%\victory\mods</code>) klasörünü açın.</li>
-              <li><code>gta6_tr.dll</code> dosyasını doğrudan bu klasöre kopyalayın.</li>
-              <li>Oyunu her zamanki gibi başlatın.</li>
-            </ol>
+            <span class="badge">LARP / Diğer Portlar</span>
+            <h3>LarpCity, victory-bogdy, clancy-larp &amp; ReVive</h3>
+            <ul>
+              <li><strong>LARP / LarpCity / vodka-rdna / DarlingLucia:</strong> <code>%LOCALAPPDATA%\larp\mods</code></li>
+              <li><strong>victory-bogdy:</strong> <code>bogdy.exe</code> yanındaki <code>mods\</code> (veya <code>BOGDY_MODS_DIR</code>)</li>
+              <li><strong>clancy-larp:</strong> <code>%LOCALAPPDATA%\clancy\mods</code></li>
+              <li><strong>ReVive:</strong> <code>%LOCALAPPDATA%\VictoryX\mods</code> (<strong>VIctory:</strong> <code>%LOCALAPPDATA%\victory\mods</code>)</li>
+            </ul>
           </div>
 
           <div class="card">
@@ -436,13 +437,13 @@
         <h3>PowerShell ile Tek Komutta Kurulum (VODKA ve LARP)</h3>
         <pre><code>Expand-Archive "$env:USERPROFILE\Downloads\GTA6-Turkce-Yama.zip" "$env:LOCALAPPDATA\larp\mods" -Force</code></pre>
 
-        <h3>Dosya Doğrulama (SHA-256 — v1.0.10)</h3>
+        <h3>Dosya Doğrulama (SHA-256 — v1.1.0)</h3>
         <p>İndirdiğiniz dosyaların orijinal ve değiştirilmemiş olduğunu PowerShell (<code>Get-FileHash</code>) veya Linux (<code>sha256sum</code>) ile kontrol edebilirsiniz:</p>
-        <pre><code>GTA6-Turkce-Yama.zip               : 648c90d45e16c22cd793d49efa1c86dea164ba83336ec476a50d538b0ce27ab8
-gta6_tr.dll (Windows v3.7.0)       : 75b9c7151fe4b446be888e0cc3768acfbe80b487d0eb7f8eb790b78de6d48acf
-GTA6-Turkce-Yama-PengVIn-Linux.zip : 92374721fd30faf8d369d39821d884322b00bd1e43c5ad6c46c65d2f943cd33c
+        <pre><code>GTA6-Turkce-Yama.zip               : 6607609901ec346f822f4cd4ab782a204383608945955becfebcdbab4a7baf56
+gta6_tr.dll (Windows v3.7.0)       : 498abef6be7fe684a84216bca11657ac8f35c6fd970e6c97a930a72d5ae21dd9
+GTA6-Turkce-Yama-PengVIn-Linux.zip : 7b9b64689bb7c93dfc510d9d2d0d32b6cdce342f76535cb9951fa0f02307a4de
 libgta6_tr.so (PengVIn v3.7.0)     : d06a15a1267fc463e66d0e67ca23f6624373d8cce34ceeeec92887369e7efb25
-gta6_tr.trbin (Ortak sözlük)       : a469efebe38ad7e2e2fc4200d2455772e6497d8d3b54d41a700f7e399d404e17</code></pre>
+gta6_tr.trbin (Ortak sözlük)       : 17a98deba0737efd64c3ddb0aadac4695dbe0149d5200d5b252cd0f3019a1c72</code></pre>
       </section>
 
       <section id="kapsam">
@@ -486,8 +487,8 @@ gta6_tr.trbin (Ortak sözlük)       : a469efebe38ad7e2e2fc4200d2455772e6497d8d3
             <tr>
               <td>QA ve Güncel Düzeltmeler</td>
               <td>Eksik görev/diyalog tamamlamaları, kaymış satır düzeltmeleri, Vücut Şekli ve BuckMe revizyonları</td>
-              <td class="num">1.290+</td>
-              <td class="num">v1.0.10</td>
+              <td class="num">1.350+</td>
+              <td class="num">v1.1.0</td>
             </tr>
             <tr>
               <td>Toplam</td>
@@ -555,7 +556,7 @@ gta6_tr.trbin (Ortak sözlük)       : a469efebe38ad7e2e2fc4200d2455772e6497d8d3
     </main>
 
     <footer>
-      <span>GTA 6 Türkçe Yama (v1.0.10) · MIT Lisansı · Sponsor: <a href="https://clou.tr" target="_blank" rel="noopener">Clou.TR</a></span>
+      <span>GTA 6 Türkçe Yama (v1.1.0) · MIT Lisansı · Sponsor: <a href="https://clou.tr" target="_blank" rel="noopener">Clou.TR</a></span>
       <span>
         <a href="https://github.com/vicdum/gta-6-turkce-yama">GitHub</a> ·
         <a href="https://github.com/vicdum/gta-6-turkce-yama/releases/latest">İndir</a> ·

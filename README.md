@@ -35,7 +35,7 @@ Yamada oyunun tüm dil paketlerindeki (`data.rpf`, `story000.rpf`, `shared_minig
 | Arayüz ve Sistem | HUD, görev hedefleri, eğitim ipuçları, telefon uygulamaları, silah/araç/eşya açıklamaları | 23.436 | Tamamlandı |
 | Ana Hikaye | Jason ve Lucia görev diyalogları, telefon konuşmaları, ara sahne altyazıları | 200.089 | Tamamlandı |
 | Açık Dünya | NPC konuşmaları, VCPD polis telsizi, WAiNK paylaşımları, dükkanlar ve mini oyunlar | 224.619 | Tamamlandı |
-| QA Düzeltmeleri ve Eksik Görev/Diyaloglar | Oyun içi test düzeltmeleri, kaymış satır onarımları, BuckMe bankacılık arayüzü ve Vücut Şekli rehberleri | 1.290+ | v1.0.10 |
+| QA Düzeltmeleri ve Eksik Görev/Diyaloglar | Oyun içi test düzeltmeleri, kaymış satır onarımları, BuckMe bankacılık arayüzü ve Vücut Şekli rehberleri | 1.350+ | v1.1.0 |
 | **Toplam** | **Tüm oyun (~575.000+ toplam oyun girdisi)** | **450.175** | **%100** |
 
 ---
@@ -82,16 +82,19 @@ PortWatch kataloğundan **GTAVI Turkce Yama** sayfasını açıp **Install / Yü
 
 > **VODKA `v0.8.x` / AmericasLauncher Notu:** `%LOCALAPPDATA%\larp\mods` klasöründe olmasına rağmen oyun İngilizce açılırsa (başlatıcı `LARP_MODS_DIR` değişkenini aktarmadıysa), `gta6_tr.dll` dosyasını doğrudan `vodka.exe`'nin yanındaki `mods` klasörüne de kopyalayın (ör. `%LOCALAPPDATA%\AmericasLauncher\sources\vodka\target\release\mods\gta6_tr.dll`). VODKA bu klasörü her açılışta otomatik tarar.
 
-### LARP / CNF-Larp / LarpCity
+### LARP / LarpCity / vodka-rdna / larp-more-better / DarlingLucia
 
-1. `Win + R` ile `%LOCALAPPDATA%\larp\mods` klasörünü açın (yoksa oluşturun).
+1. `Win + R` ile `%LOCALAPPDATA%\larp\mods` klasörünü açın (yoksa oluşturun) ya da portun `.exe` dosyasının yanındaki `mods` klasörünü kullanın.
 2. **`gta6_tr.dll`** dosyasını bu klasöre kopyalayın.
 3. Özel mod klasörü kullanıyorsanız `LARP_MODS_DIR` değişkenini o klasöre yönlendirin (`LARP_NO_MODS=1` olmamalıdır).
 
-### VIctory
+### victory-bogdy / clancy-larp / ReVive / VIctory
 
-1. `Win + R` ile `%LOCALAPPDATA%\victory\mods` klasörünü açın.
-2. **`gta6_tr.dll`** dosyasını kopyalayıp oyunu başlatın.
+Bu portlar kendi `mods` dizinlerini tarar — `gta6_tr.dll` dosyasını ilgili klasöre bırakmanız yeterlidir:
+- **victory-bogdy:** `bogdy.exe` yanındaki `mods\` klasörü (veya `BOGDY_MODS_DIR`)
+- **clancy-larp:** `%LOCALAPPDATA%\clancy\mods` (veya `clancy.exe` yanındaki `mods\`)
+- **ReVive (VictoryX):** `%LOCALAPPDATA%\VictoryX\mods` (veya `revive-runtime.exe` yanındaki `mods\`)
+- **VIctory:** `%LOCALAPPDATA%\victory\mods`
 
 ### ViceHook / ASI Yükleyiciler
 
@@ -108,17 +111,17 @@ Expand-Archive "$env:USERPROFILE\Downloads\GTA6-Turkce-Yama.zip" "$env:LOCALAPPD
 
 Oyun açıldıktan birkaç saniye sonra `mods` klasöründe `gta6_tr.log` dosyası oluşur. Yüklenen satır sayısını ve yamalanan bellek bloklarını buradan kontrol edebilirsiniz.
 
-### Dosya Doğrulama (SHA-256 — `v1.0.10`)
+### Dosya Doğrulama (SHA-256 — `v1.1.0`)
 
 İndirdiğiniz paketin orijinal ve değiştirilmemiş olduğunu PowerShell (`Get-FileHash`) veya Linux (`sha256sum`) üzerinden doğrulayabilirsiniz:
 
 | Dosya | Platform | Boyut | SHA-256 |
 | :--- | :--- | ---: | :--- |
-| `GTA6-Turkce-Yama.zip` | Windows (Tek DLL) | 13.519.139 B | `648c90d45e16c22cd793d49efa1c86dea164ba83336ec476a50d538b0ce27ab8` |
-| `gta6_tr.dll` (`v3.7.0`) | Windows x64 | 26.424.832 B | `75b9c7151fe4b446be888e0cc3768acfbe80b487d0eb7f8eb790b78de6d48acf` |
-| `GTA6-Turkce-Yama-PengVIn-Linux.zip` | Linux (PengVIn) | 14.295.150 B | `92374721fd30faf8d369d39821d884322b00bd1e43c5ad6c46c65d2f943cd33c` |
+| `GTA6-Turkce-Yama.zip` | Windows (Tek DLL) | 13.519.243 B | `6607609901ec346f822f4cd4ab782a204383608945955becfebcdbab4a7baf56` |
+| `gta6_tr.dll` (`v3.7.0`) | Windows x64 | 26.424.832 B | `498abef6be7fe684a84216bca11657ac8f35c6fd970e6c97a930a72d5ae21dd9` |
+| `GTA6-Turkce-Yama-PengVIn-Linux.zip` | Linux (PengVIn) | 14.295.264 B | `7b9b64689bb7c93dfc510d9d2d0d32b6cdce342f76535cb9951fa0f02307a4de` |
 | `libgta6_tr.so` (`v3.7.0`) | Linux x86_64 (`glibc 2.34`) | 402.648 B | `d06a15a1267fc463e66d0e67ca23f6624373d8cce34ceeeec92887369e7efb25` |
-| `gta6_tr.trbin` | Ortak Sözlük | 26.205.846 B | `a469efebe38ad7e2e2fc4200d2455772e6497d8d3b54d41a700f7e399d404e17` |
+| `gta6_tr.trbin` | Ortak Sözlük | 26.206.019 B | `17a98deba0737efd64c3ddb0aadac4695dbe0149d5200d5b252cd0f3019a1c72` |
 
 ```powershell
 Get-FileHash "$env:LOCALAPPDATA\larp\mods\gta6_tr.dll" -Algorithm SHA256
