@@ -343,10 +343,9 @@ unsafe extern "C" fn on_shutdown(user: usize) {
         }
         let state = Arc::from_raw(user as *const SharedState);
         state.stop.store(true, Ordering::SeqCst);
-        if let Ok(mut guard) = state.worker.lock() {
-            if let Some(handle) = guard.take() {
-                let _ = handle.join();
-            }
+        let handle = state.worker.lock().ok().and_then(|mut g| g.take());
+        if let Some(h) = handle {
+            let _ = h.join();
         }
     }));
 }
