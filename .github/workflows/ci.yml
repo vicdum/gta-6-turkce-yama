@@ -1,0 +1,47 @@
+name: Build & Verify (Windows DLL + Linux PengVIn .so)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows-dll:
+    name: Windows x64 (.dll)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release DLL
+        run: cargo build --release
+      - name: Verify DLL artifact
+        shell: pwsh
+        run: |
+          $dll = Get-Item target/release/gta6_tr.dll
+          Write-Host "Built $($dll.Name) ($($dll.Length) bytes)"
+
+  linux-pengvin:
+    name: Linux x86_64 PengVIn ABI v1 (.so, glibc 2.35)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release libgta6_tr.so
+        run: cargo build --release
+      - name: Check ELF symbols & glibc compatibility
+        run: |
+          ls -lh target/release/libgta6_tr.so
+          nm -D --defined-only target/release/libgta6_tr.so | grep pengvin_mod_entry
+          objdump -T target/release/libgta6_tr.so | grep -oE 'GLIBC_[0-9.]+' | sort -uV
+      - name: Run PengVIn ABI v1 end-to-end test
+        run: |
+          gcc -O2 -Wall -Wextra tests/pengvin_abi_test.c -o /tmp/pengvin_abi_test -ldl
+          /tmp/pengvin_abi_test target/release/libgta6_tr.so
+      - name: Upload Linux libgta6_tr.so artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libgta6_tr-linux-x86_64
+          path: |
+            target/release/libgta6_tr.so
+            pengvin/mod.toml

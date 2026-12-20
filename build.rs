@@ -38,6 +38,7 @@ fn find_msvc_tool(tool: &str) -> Option<(PathBuf, Option<PathBuf>)> {
 
 fn main() {
     println!("cargo:rerun-if-changed=src/seh_scan.c");
+    println!("cargo:rustc-check-cfg=cfg(has_seh_scan)");
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if target_os != "windows" || target_env != "msvc" {

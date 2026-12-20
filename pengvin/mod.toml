@@ -1,0 +1,7 @@
+name = "GTA VI Türkçe Yama"
+version = "1.0.10"
+author = "vicdum"
+description = "GTA VI için %100 Türkçe yama (450.000+ satır, gömülü sözlük, anlık bellek yamalaması)."
+library = "libgta6_tr.so"
+enabled = false
+abi = "1.0"

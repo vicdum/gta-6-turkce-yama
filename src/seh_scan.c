@@ -3,7 +3,7 @@
 #include <string.h>
 
 /*
- * MSVC x64 Structured Exception Handling (SEH) aligned u64 scanner & copy (v3.6.2).
+ * MSVC x64 Structured Exception Handling (SEH) aligned u64 scanner & copy (v3.7.0).
  *
  * Scans [base, base + len) stepping by `stride` bytes directly in-process.
  * Caller pre-validates committed PAGE_READWRITE pages via VirtualQuery right
@@ -49,6 +49,18 @@ size_t gta6_tr_seh_scan_u64(
 
 int gta6_tr_seh_copy(uint8_t *dst, const uint8_t *src, size_t len) {
     if (!dst || !src || len == 0) {
+        return 0;
+    }
+    __try {
+        memcpy(dst, src, len);
+        return 1;
+    } __except (_exception_code() == 0xC0000005UL ? 1 : 0) {
+        return 0;
+    }
+}
+
+int gta6_tr_seh_read(const uint8_t *src, uint8_t *dst, size_t len) {
+    if (!src || !dst || len == 0) {
         return 0;
     }
     __try {

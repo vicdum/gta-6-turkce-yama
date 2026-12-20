@@ -1,0 +1,1004 @@
+//! Native Linux PengVIn Mod ABI v1 backend (`libgta6_tr.so`).
+//!
+//! Exports `pengvin_mod_entry` matching `crates/pengvin-mod/include/pengvin_mod.h`
+//! (ABI v1.0+, zero external crates):
+//! - Uses PengVIn's guarded `host->memory.read` / `host->memory.write` for VRAM-coherent,
+//!   signal-safe PRD0 patching.
+//! - On ABI v1.1+, uses PengVIn's `host->memory_ext.run_guarded` for zero-copy, zero-syscall
+//!   2048B-stride scanning across anonymous `rw-p` XMem regions enumerated from `/proc/self/maps`.
+//! - Registers a live toggle in `Pause -> Settings -> PengVIn -> Mods` (`enabled`), logs to
+//!   `.pengvin/logs/<mod-id>.log`, shows a startup toast, and joins its worker thread cleanly
+//!   on `callbacks->shutdown`.
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::{CStr, c_char, c_int, c_void};
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::mem::size_of;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+#[repr(C)]
+struct DlInfo {
+    dli_fname: *const c_char,
+    dli_fbase: *mut c_void,
+    dli_sname: *const c_char,
+    dli_saddr: *mut c_void,
+}
+
+extern "C" {
+    fn dladdr(addr: *const c_void, info: *mut DlInfo) -> c_int;
+}
+
+fn get_so_dir() -> Option<PathBuf> {
+    let mut info = DlInfo {
+        dli_fname: std::ptr::null(),
+        dli_fbase: std::ptr::null_mut(),
+        dli_sname: std::ptr::null(),
+        dli_saddr: std::ptr::null_mut(),
+    };
+    let ok = unsafe { dladdr(pengvin_mod_entry as *const c_void, &mut info) };
+    if ok != 0 && !info.dli_fname.is_null() {
+        let s = unsafe { CStr::from_ptr(info.dli_fname) }.to_string_lossy();
+        let p = PathBuf::from(s.as_ref());
+        if let Some(parent) = p.parent() {
+            if !parent.as_os_str().is_empty() {
+                return Some(parent.to_path_buf());
+            }
+        }
+    }
+    None
+}
+
+use crate::tr::{
+    HotZones, LogSink, MemAccess, Prd0Sig, RwRegion, TranslationTable, LOADER_VERSION,
+    MAX_MAPPED_SCAN_SIZE, PRD0_MAGIC_AND_VER, recheck_tracked_slots, try_patch_live_prd0,
+};
+
+const PENGVIN_MOD_ABI_VERSION: u32 = 1;
+const PENGVIN_LOG_INFO: u8 = 2;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PengvinUtf8 {
+    pub data: *const u8,
+    pub len: usize,
+}
+
+impl PengvinUtf8 {
+    #[inline]
+    fn from_str(s: &str) -> Self {
+        Self {
+            data: s.as_ptr(),
+            len: s.len(),
+        }
+    }
+
+    unsafe fn to_string_lossy(self) -> String {
+        if self.data.is_null() || self.len == 0 {
+            return String::new();
+        }
+        let slice = std::slice::from_raw_parts(self.data, self.len);
+        String::from_utf8_lossy(slice).into_owned()
+    }
+}
+
+type ConfigBoolFn = unsafe extern "C" fn(user: usize, id: u32, value: bool);
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PengvinConfigApi {
+    pub ctx: usize,
+    pub register_bool: Option<
+        unsafe extern "C" fn(
+            ctx: usize,
+            key: PengvinUtf8,
+            label: PengvinUtf8,
+            description: PengvinUtf8,
+            default_val: bool,
+            on_change: Option<ConfigBoolFn>,
+            user: usize,
+        ) -> u32,
+    >,
+    pub _rest: [usize; 12],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PengvinMemoryApi {
+    pub read: Option<unsafe extern "C" fn(addr: usize, out: *mut u8, len: usize) -> bool>,
+    pub write: Option<unsafe extern "C" fn(addr: usize, data: *const u8, len: usize) -> bool>,
+    pub is_readable: Option<unsafe extern "C" fn(addr: usize, len: usize) -> bool>,
+    pub find_pattern:
+        Option<unsafe extern "C" fn(start: usize, len: usize, pattern: PengvinUtf8) -> usize>,
+    pub call_win64: usize,
+    pub title_tls_block: usize,
+    pub win32_tid: usize,
+}
+
+type GuardedFn = unsafe extern "C" fn(arg: usize);
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PengvinMemoryExtApi {
+    pub ctx: usize,
+    pub run_guarded: Option<
+        unsafe extern "C" fn(
+            ctx: usize,
+            func: GuardedFn,
+            arg: usize,
+            out_signal: *mut u32,
+            out_addr: *mut usize,
+        ) -> bool,
+    >,
+    pub _rest: [usize; 5],
+}
+
+/// Prefix of `pengvin_host_api_t` up through ABI v1.1 `memory_ext` (exact offsets verified below).
+#[repr(C)]
+pub struct PengvinHostApi {
+    pub abi_version: u32,
+    pub size: u32,
+    pub title_base: usize,
+    pub title_image_size: u32,
+    pub title_timestamp: u32,
+    pub mod_id: PengvinUtf8,
+    pub data_dir: PengvinUtf8,
+    pub ctx: usize,
+    pub log: Option<unsafe extern "C" fn(ctx: usize, level: u8, msg: PengvinUtf8)>,
+    pub toast: Option<unsafe extern "C" fn(ctx: usize, msg: PengvinUtf8, duration_ms: u32)>,
+    pub actions: [usize; 2],
+    pub config: PengvinConfigApi,
+    pub natives: [usize; 5],
+    pub memory: PengvinMemoryApi,
+    pub hooks: [usize; 8],
+    pub input: [usize; 9],
+    pub audio: [usize; 22],
+    pub events: [usize; 4],
+    pub world: [usize; 7],
+    // ABI v1.1 extensions (check `host.size >= ABI_V1_1_MIN_SIZE` before reading!)
+    pub mod_dir: PengvinUtf8,
+    pub actions_ext: [usize; 4],
+    pub memory_ext: PengvinMemoryExtApi,
+}
+
+#[repr(C)]
+pub struct PengvinModCallbacks {
+    pub size: u32,
+    pub _pad: u32,
+    pub user: usize,
+    pub tick: Option<unsafe extern "C" fn(user: usize, frame: u32, dt: f64, player_ready: bool)>,
+    pub overlay: Option<unsafe extern "C" fn(user: usize, surface: *const core::ffi::c_void)>,
+    pub on_key: Option<
+        unsafe extern "C" fn(user: usize, vk: u8, down: bool, repeats: u16, modifiers: u8) -> bool,
+    >,
+    pub on_mouse: Option<
+        unsafe extern "C" fn(user: usize, buttons: u8, dx: i32, dy: i32, wheel: i32) -> bool,
+    >,
+    pub on_gamepad: Option<
+        unsafe extern "C" fn(
+            user: usize,
+            slot: u32,
+            connected: bool,
+            pad: *mut core::ffi::c_void,
+        ) -> u32,
+    >,
+    pub shutdown: Option<unsafe extern "C" fn(user: usize)>,
+}
+
+/// Minimum `host->size` for ABI v1.0 (everything up to `world`, before `mod_dir`).
+const ABI_V1_0_MIN_SIZE: usize = 704;
+/// Minimum `host->size` for `mod_dir`.
+const ABI_V1_1_MOD_DIR_END: usize = 720;
+/// Minimum `host->size` for `memory_ext.run_guarded`.
+const ABI_V1_1_MEM_EXT_END: usize = 808;
+
+// Compile-time ABI layout verification against `crates/pengvin-mod/include/pengvin_mod.h`.
+const _: () = {
+    assert!(size_of::<PengvinUtf8>() == 16);
+    assert!(size_of::<PengvinConfigApi>() == 112);
+    assert!(size_of::<PengvinMemoryApi>() == 56);
+    assert!(size_of::<PengvinMemoryExtApi>() == 56);
+    assert!(size_of::<PengvinModCallbacks>() == 64);
+    assert!(size_of::<PengvinHostApi>() == ABI_V1_1_MEM_EXT_END);
+};
+
+#[derive(Clone, Copy)]
+struct PengvinLog {
+    ctx: usize,
+    log_fn: Option<unsafe extern "C" fn(usize, u8, PengvinUtf8)>,
+    toast_fn: Option<unsafe extern "C" fn(usize, PengvinUtf8, u32)>,
+}
+
+impl PengvinLog {
+    fn toast(&self, msg: &str, duration_ms: u32) {
+        if let Some(f) = self.toast_fn {
+            unsafe {
+                f(self.ctx, PengvinUtf8::from_str(msg), duration_ms);
+            }
+        }
+    }
+}
+
+impl LogSink for PengvinLog {
+    fn log(&self, msg: &str) {
+        if let Some(f) = self.log_fn {
+            unsafe {
+                f(self.ctx, PENGVIN_LOG_INFO, PengvinUtf8::from_str(msg));
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PengvinMem {
+    read_fn: unsafe extern "C" fn(usize, *mut u8, usize) -> bool,
+    write_fn: unsafe extern "C" fn(usize, *const u8, usize) -> bool,
+    guard_ctx: usize,
+    run_guarded_fn: Option<
+        unsafe extern "C" fn(usize, GuardedFn, usize, *mut u32, *mut usize) -> bool,
+    >,
+}
+
+struct GuardReadArgs {
+    src: usize,
+    dst: *mut u8,
+    len: usize,
+}
+
+unsafe extern "C" fn guard_read_cb(arg: usize) {
+    let a = &*(arg as *const GuardReadArgs);
+    std::ptr::copy_nonoverlapping(a.src as *const u8, a.dst, a.len);
+}
+
+struct GuardScanArgs {
+    base: usize,
+    len: usize,
+    stride: usize,
+    out: *mut usize,
+    max_out: usize,
+    found: usize,
+}
+
+unsafe extern "C" fn guard_scan_cb(arg: usize) {
+    let a = &mut *(arg as *mut GuardScanArgs);
+    let mut off = 0usize;
+    while off + 8 <= a.len {
+        let val = std::ptr::read_volatile((a.base + off) as *const u64);
+        if val == PRD0_MAGIC_AND_VER && a.found < a.max_out {
+            *a.out.add(a.found) = a.base + off;
+            a.found += 1;
+        }
+        off += a.stride;
+    }
+}
+
+impl MemAccess for PengvinMem {
+    fn read(&self, addr: usize, out: &mut [u8]) -> bool {
+        if addr < 0x10000 || out.is_empty() {
+            return false;
+        }
+        unsafe { (self.read_fn)(addr, out.as_mut_ptr(), out.len()) }
+    }
+
+    fn write(&self, addr: usize, data: &[u8]) -> bool {
+        if addr < 0x10000 || data.is_empty() {
+            return false;
+        }
+        unsafe { (self.write_fn)(addr, data.as_ptr(), data.len()) }
+    }
+
+    fn read_fast(&self, addr: usize, out: &mut [u8]) -> bool {
+        if addr < 0x10000 || out.is_empty() {
+            return false;
+        }
+        if let Some(run_guarded) = self.run_guarded_fn {
+            let args = GuardReadArgs {
+                src: addr,
+                dst: out.as_mut_ptr(),
+                len: out.len(),
+            };
+            let mut sig = 0u32;
+            let mut fault_addr = 0usize;
+            return unsafe {
+                run_guarded(
+                    self.guard_ctx,
+                    guard_read_cb,
+                    &args as *const GuardReadArgs as usize,
+                    &mut sig,
+                    &mut fault_addr,
+                )
+            };
+        }
+        self.read(addr, out)
+    }
+
+    // Keep in-place writes routed through `host->memory.write` so PengVIn's VRAM/coherence
+    // write notifier always sees string updates cleanly.
+}
+
+struct SharedState {
+    stop: AtomicBool,
+    enabled: AtomicBool,
+    worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+unsafe extern "C" fn on_enabled_change(user: usize, _id: u32, value: bool) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if user != 0 {
+            let state = &*(user as *const SharedState);
+            state.enabled.store(value, Ordering::Relaxed);
+        }
+    }));
+}
+
+unsafe extern "C" fn on_shutdown(user: usize) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if user == 0 {
+            return;
+        }
+        let state = Arc::from_raw(user as *const SharedState);
+        state.stop.store(true, Ordering::SeqCst);
+        if let Ok(mut guard) = state.worker.lock() {
+            if let Some(handle) = guard.take() {
+                let _ = handle.join();
+            }
+        }
+    }));
+}
+
+/// Enumerate readable/writable private regions from `/proc/self/maps`.
+fn collect_linux_rw_regions() -> Vec<RwRegion> {
+    let mut regions = Vec::with_capacity(256);
+    let Ok(f) = File::open("/proc/self/maps") else {
+        return regions;
+    };
+    let reader = BufReader::new(f);
+    for line in reader.lines().flatten() {
+        let mut cols = line.split_whitespace();
+        let Some(range) = cols.next() else { continue };
+        let Some(perms) = cols.next() else { continue };
+        if perms != "rw-p" {
+            continue;
+        }
+        let Some((s_hex, e_hex)) = range.split_once('-') else {
+            continue;
+        };
+        let (Ok(start), Ok(end)) = (
+            usize::from_str_radix(s_hex, 16),
+            usize::from_str_radix(e_hex, 16),
+        ) else {
+            continue;
+        };
+        if end <= start || start < 0x10000 {
+            continue;
+        }
+        let size = end - start;
+        if size < 0x1000 {
+            continue;
+        }
+        // Columns: range perms offset dev inode [pathname...]
+        let _offset = cols.next();
+        let _dev = cols.next();
+        let _inode = cols.next();
+        let path = cols.next().unwrap_or("");
+
+        if path == "[stack]"
+            || path == "[vvar]"
+            || path == "[vdso]"
+            || path == "[vsyscall]"
+            || path.starts_with("/dev/")
+        {
+            continue;
+        }
+        let is_anon = path.is_empty() || path.starts_with("[anon");
+        let is_heap = path == "[heap]";
+        if !is_anon && !is_heap && size > MAX_MAPPED_SCAN_SIZE {
+            continue;
+        }
+        // PengVIn XMem allocates Xbox title memory from 4 GiB up to 46-bit addresses.
+        let tier = if !is_anon && !is_heap {
+            2
+        } else if (0x1_0000_0000..0x4000_0000_0000).contains(&start) {
+            0
+        } else {
+            1
+        };
+        regions.push(RwRegion {
+            base: start,
+            size,
+            tier,
+        });
+    }
+    regions.sort_unstable_by_key(|r| (r.tier, r.base));
+    regions
+}
+
+fn scan_range(
+    mem: &PengvinMem,
+    region: &RwRegion,
+    start: usize,
+    len: usize,
+    stride_qwords: usize,
+    gentle_yield: bool,
+    stop: &AtomicBool,
+    table: &TranslationTable,
+    tracked: &mut HashMap<usize, Prd0Sig>,
+    hot: &mut HotZones,
+    buf: &mut [u64],
+    log: &dyn LogSink,
+) -> (usize, usize) {
+    let mut new_prd0 = 0usize;
+    let mut total_patched = 0usize;
+    let stride_bytes = stride_qwords * 8;
+    let align_mask = stride_bytes - 1;
+
+    if let Some(run_guarded) = mem.run_guarded_fn {
+        let mut matches = [0usize; 256];
+        let mut cur = start;
+        let end = start.saturating_add(len);
+        let mut since_yield = 0usize;
+
+        while cur + 8 <= end && !stop.load(Ordering::Relaxed) {
+            let slice_end = cur.saturating_add(4 * 1024 * 1024).min(end);
+            let slice_raw_len = slice_end - cur;
+            let first_off = if stride_qwords == 1 {
+                0
+            } else {
+                (0x10usize.wrapping_sub(cur & align_mask)) & align_mask
+            };
+            if first_off + 8 <= slice_raw_len {
+                let probe_start = cur + first_off;
+                let probe_len = slice_raw_len - first_off;
+                let mut args = GuardScanArgs {
+                    base: probe_start,
+                    len: probe_len,
+                    stride: stride_bytes,
+                    out: matches.as_mut_ptr(),
+                    max_out: matches.len(),
+                    found: 0,
+                };
+                let mut sig = 0u32;
+                let mut fault_addr = 0usize;
+                let ok = unsafe {
+                    run_guarded(
+                        mem.guard_ctx,
+                        guard_scan_cb,
+                        &mut args as *mut GuardScanArgs as usize,
+                        &mut sig,
+                        &mut fault_addr,
+                    )
+                };
+                for &match_addr in &matches[..args.found] {
+                    if match_addr >= region.base + 0x10 {
+                        let base = match_addr - 0x10;
+                        if let Some((is_new, patched)) =
+                            try_patch_live_prd0(mem, base, table, tracked, log)
+                        {
+                            hot.record(base);
+                            if is_new {
+                                new_prd0 += 1;
+                                total_patched += patched;
+                            }
+                        }
+                    }
+                }
+                if !ok {
+                    // Concurrent unmap/mprotect mid-slice: skip past the faulting page cleanly.
+                    if fault_addr >= cur && fault_addr < slice_end {
+                        cur = (fault_addr + 0x1000) & !0xFFF;
+                    } else {
+                        cur = slice_end;
+                    }
+                    continue;
+                }
+            }
+            cur = slice_end;
+            if gentle_yield {
+                since_yield += slice_raw_len;
+                if since_yield >= 128 * 1024 * 1024 {
+                    since_yield = 0;
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+        return (new_prd0, total_patched);
+    }
+
+    // ABI v1.0 fallback: chunked reads via `host->memory.read`
+    let buf_bytes_len = buf.len() * 8;
+    let buf_start = buf.as_ptr() as usize;
+    let buf_end = buf_start + buf_bytes_len;
+    let mut offset = 0usize;
+    let mut since_yield = 0usize;
+
+    while offset < len && !stop.load(Ordering::Relaxed) {
+        let to_read = (len - offset).min(buf_bytes_len);
+        let qwords = to_read / 8;
+        let cur_addr = start + offset;
+        let byte_slice = unsafe {
+            std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, qwords * 8)
+        };
+        if qwords > 0 && mem.read(cur_addr, byte_slice) {
+            if stride_qwords == 1 {
+                for (qi, &val) in buf[..qwords].iter().enumerate() {
+                    if val == PRD0_MAGIC_AND_VER {
+                        let match_addr = cur_addr + qi * 8;
+                        if match_addr >= buf_start && match_addr < buf_end {
+                            continue;
+                        }
+                        if match_addr >= region.base + 0x10 {
+                            let base = match_addr - 0x10;
+                            if let Some((is_new, n)) =
+                                try_patch_live_prd0(mem, base, table, tracked, log)
+                            {
+                                hot.record(base);
+                                if is_new {
+                                    new_prd0 += 1;
+                                    total_patched += n;
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                let mut qi = ((0x10usize.wrapping_sub(cur_addr & align_mask)) & align_mask) / 8;
+                while qi < qwords {
+                    if buf[qi] == PRD0_MAGIC_AND_VER {
+                        let match_addr = cur_addr + qi * 8;
+                        if match_addr < buf_start || match_addr >= buf_end {
+                            if match_addr >= region.base + 0x10 {
+                                let base = match_addr - 0x10;
+                                if let Some((is_new, n)) =
+                                    try_patch_live_prd0(mem, base, table, tracked, log)
+                                {
+                                    hot.record(base);
+                                    if is_new {
+                                        new_prd0 += 1;
+                                        total_patched += n;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    qi += stride_qwords;
+                }
+            }
+        }
+        offset += to_read;
+        if gentle_yield {
+            since_yield += to_read;
+            if since_yield >= 16 * 1024 * 1024 {
+                since_yield = 0;
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+    (new_prd0, total_patched)
+}
+
+fn scan_hot_full(
+    mem: &PengvinMem,
+    regions: &[RwRegion],
+    stop: &AtomicBool,
+    table: &TranslationTable,
+    tracked: &mut HashMap<usize, Prd0Sig>,
+    hot: &mut HotZones,
+    buf: &mut [u64],
+    log: &dyn LogSink,
+) -> (usize, usize) {
+    let mut new_prd0 = 0usize;
+    let mut total_patched = 0usize;
+    for r in regions {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        if !hot.is_hot_region(r) {
+            continue;
+        }
+        let r_end = r.base.saturating_add(r.size);
+        let g0 = r.base >> 30;
+        let g1 = r_end.saturating_sub(1) >> 30;
+        for g in g0..=g1 {
+            if !hot.gigs.contains(&g) {
+                continue;
+            }
+            let s = r.base.max(g << 30);
+            let e = r_end.min((g + 1) << 30);
+            if e > s {
+                let (f, p) = scan_range(
+                    mem, r, s, e - s, 256, false, stop, table, tracked, hot, buf, log,
+                );
+                new_prd0 += f;
+                total_patched += p;
+            }
+        }
+    }
+    (new_prd0, total_patched)
+}
+
+fn scan_new_and_cold(
+    mem: &PengvinMem,
+    regions: &[RwRegion],
+    seen_regions: &mut HashMap<usize, usize>,
+    stop: &AtomicBool,
+    table: &TranslationTable,
+    tracked: &mut HashMap<usize, Prd0Sig>,
+    hot: &mut HotZones,
+    cold_cursor: &mut usize,
+    do_cold: bool,
+    buf: &mut [u64],
+    log: &dyn LogSink,
+) -> (usize, usize) {
+    let mut new_prd0 = 0usize;
+    let mut total_patched = 0usize;
+    const NEW_BUDGET_MAX: usize = 512 * 1024 * 1024;
+    const COLD_BUDGET: usize = 512 * 1024 * 1024;
+
+    let mut new_budget = NEW_BUDGET_MAX;
+    for r in regions {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let prev_size = seen_regions.get(&r.base).copied().unwrap_or(0);
+        if r.size > prev_size && new_budget > 0 {
+            let s = r.base.saturating_add(prev_size);
+            let avail = r.size - prev_size;
+            let take = avail.min(new_budget);
+            let (f, p) =
+                scan_range(mem, r, s, take, 256, false, stop, table, tracked, hot, buf, log);
+            new_prd0 += f;
+            total_patched += p;
+            seen_regions.insert(r.base, prev_size + take);
+            new_budget -= take;
+        }
+    }
+    if seen_regions.len() > regions.len().saturating_mul(2).saturating_add(64) {
+        let live: HashSet<usize> = regions.iter().map(|r| r.base).collect();
+        seen_regions.retain(|b, _| live.contains(b));
+    }
+
+    if do_cold && !stop.load(Ordering::Relaxed) {
+        let mut c_budget = COLD_BUDGET;
+        let mut c_cur = *cold_cursor;
+        for r in regions {
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            let r_end = r.base.saturating_add(r.size);
+            if r_end <= c_cur {
+                continue;
+            }
+            let g0 = r.base.max(c_cur) >> 30;
+            let g1 = r_end.saturating_sub(1) >> 30;
+            for g in g0..=g1 {
+                if hot.gigs.contains(&g) {
+                    continue;
+                }
+                let s = r.base.max(c_cur).max(g << 30);
+                let e = r_end.min((g + 1) << 30);
+                if e <= s {
+                    continue;
+                }
+                let take = (e - s).min(c_budget);
+                if take > 0 {
+                    let (f, p) = scan_range(
+                        mem, r, s, take, 256, true, stop, table, tracked, hot, buf, log,
+                    );
+                    new_prd0 += f;
+                    total_patched += p;
+                    c_cur = s + take;
+                    c_budget -= take;
+                }
+                if c_budget == 0 {
+                    break;
+                }
+            }
+            if c_budget == 0 {
+                break;
+            }
+        }
+        if c_budget > 0 {
+            c_cur = 0x10000;
+        }
+        *cold_cursor = c_cur;
+    }
+
+    (new_prd0, total_patched)
+}
+
+fn worker_loop(
+    state: Arc<SharedState>,
+    log: PengvinLog,
+    mem: PengvinMem,
+    dirs: Vec<PathBuf>,
+) {
+    log.log(&format!(
+        "gta6_tr v{} loaded for PengVIn (Linux native, guarded={})",
+        LOADER_VERSION,
+        mem.run_guarded_fn.is_some()
+    ));
+
+    let table = TranslationTable::load(&dirs, &log);
+    if table.map.is_empty() {
+        log.log("[STOP] No translations found (.trbin / *_tr.tsv / *_tr.json). Exiting.");
+        return;
+    }
+
+    log.toast(
+        &format!(
+            "GTA VI Türkçe Yama v{} aktif ({} satır)",
+            LOADER_VERSION,
+            table.map.len()
+        ),
+        4000,
+    );
+
+    let mut tracked: HashMap<usize, Prd0Sig> = HashMap::new();
+    let mut hot = HotZones::new();
+    let mut seen_regions: HashMap<usize, usize> = HashMap::new();
+    let mut scan_buf = if mem.run_guarded_fn.is_some() {
+        Vec::new()
+    } else {
+        vec![0u64; 512 * 1024]
+    };
+    let mut cached_regions: Vec<RwRegion> = Vec::new();
+    let mut cold_cursor: usize = 0x10000;
+
+    let fast_test = std::env::var("GTA6_TR_FAST_SCAN").is_ok();
+    if !fast_test {
+        for _ in 0..10 {
+            if state.stop.load(Ordering::Relaxed) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    let mut pass = 0u32;
+    let mut tick = 0u32;
+    while !state.stop.load(Ordering::Relaxed) {
+        if !state.enabled.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+
+        let (reused, reused_patched) = recheck_tracked_slots(&mem, &table, &mut tracked, &log);
+        if reused > 0 {
+            log.log(&format!(
+                "[FAST-RECHECK] reused PRD0s={}, patched={}, tracked={}",
+                reused,
+                reused_patched,
+                tracked.len()
+            ));
+        }
+
+        let refresh_regions =
+            fast_test || hot.is_empty() || cached_regions.is_empty() || tick % 12 == 0;
+        if refresh_regions {
+            cached_regions = collect_linux_rw_regions();
+        }
+
+        pass += 1;
+        let scan_t0 = Instant::now();
+        let (found, patched) = if fast_test {
+            let mut f = 0;
+            let mut p = 0;
+            for r in &cached_regions {
+                let (rf, rp) = scan_range(
+                    &mem,
+                    r,
+                    r.base,
+                    r.size,
+                    1,
+                    false,
+                    &state.stop,
+                    &table,
+                    &mut tracked,
+                    &mut hot,
+                    &mut scan_buf,
+                    &log,
+                );
+                f += rf;
+                p += rp;
+            }
+            (f, p)
+        } else if hot.is_empty() {
+            let stride_q = if pass % 15 == 0 { 32 } else { 256 };
+            let mut f = 0;
+            let mut p = 0;
+            for r in &cached_regions {
+                if state.stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let (rf, rp) = scan_range(
+                    &mem,
+                    r,
+                    r.base,
+                    r.size,
+                    stride_q,
+                    false,
+                    &state.stop,
+                    &table,
+                    &mut tracked,
+                    &mut hot,
+                    &mut scan_buf,
+                    &log,
+                );
+                f += rf;
+                p += rp;
+            }
+            if !hot.is_empty() {
+                for r in &cached_regions {
+                    seen_regions.insert(r.base, r.size);
+                }
+            }
+            (f, p)
+        } else {
+            let (mut f, mut p) = scan_hot_full(
+                &mem,
+                &cached_regions,
+                &state.stop,
+                &table,
+                &mut tracked,
+                &mut hot,
+                &mut scan_buf,
+                &log,
+            );
+            if refresh_regions {
+                let do_cold = tick % 24 == 0;
+                let (nf, np) = scan_new_and_cold(
+                    &mem,
+                    &cached_regions,
+                    &mut seen_regions,
+                    &state.stop,
+                    &table,
+                    &mut tracked,
+                    &mut hot,
+                    &mut cold_cursor,
+                    do_cold,
+                    &mut scan_buf,
+                    &log,
+                );
+                f += nf;
+                p += np;
+            }
+            (f, p)
+        };
+
+        if found > 0 || pass == 1 {
+            log.log(&format!(
+                "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_gigs={}, ms={}",
+                pass,
+                found,
+                patched,
+                tracked.len(),
+                hot.gigs.len(),
+                scan_t0.elapsed().as_millis()
+            ));
+        }
+
+        if fast_test {
+            if pass >= 2 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+            continue;
+        }
+
+        tick = tick.wrapping_add(1);
+        thread::sleep(Duration::from_millis(if hot.is_empty() { 200 } else { 25 }));
+    }
+
+    log.log("gta6_tr PengVIn worker stopped cleanly.");
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn pengvin_mod_entry(
+    host: *const PengvinHostApi,
+    callbacks: *mut PengvinModCallbacks,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if host.is_null() || callbacks.is_null() {
+            return false;
+        }
+        let h = &*host;
+        let host_size = h.size as usize;
+        if h.abi_version != PENGVIN_MOD_ABI_VERSION || host_size < ABI_V1_0_MIN_SIZE {
+            return false;
+        }
+        if ((*callbacks).size as usize) < size_of::<PengvinModCallbacks>() {
+            return false;
+        }
+        let (Some(read_fn), Some(write_fn)) = (h.memory.read, h.memory.write) else {
+            return false;
+        };
+
+        let log = PengvinLog {
+            ctx: h.ctx,
+            log_fn: h.log,
+            toast_fn: h.toast,
+        };
+
+        let (guard_ctx, run_guarded_fn) = if host_size >= ABI_V1_1_MEM_EXT_END {
+            (h.memory_ext.ctx, h.memory_ext.run_guarded)
+        } else {
+            (0, None)
+        };
+
+        let mem = PengvinMem {
+            read_fn,
+            write_fn,
+            guard_ctx,
+            run_guarded_fn,
+        };
+
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if host_size >= ABI_V1_1_MOD_DIR_END {
+            let mod_dir = h.mod_dir.to_string_lossy();
+            if !mod_dir.is_empty() {
+                dirs.push(PathBuf::from(mod_dir));
+            }
+        }
+        if let Some(so_dir) = get_so_dir() {
+            if !dirs.contains(&so_dir) {
+                dirs.push(so_dir);
+            }
+        }
+        let data_dir = h.data_dir.to_string_lossy();
+        if !data_dir.is_empty() {
+            let dp = PathBuf::from(data_dir);
+            if !dirs.contains(&dp) {
+                dirs.push(dp);
+            }
+        }
+
+        let state = Arc::new(SharedState {
+            stop: AtomicBool::new(false),
+            enabled: AtomicBool::new(true),
+            worker: Mutex::new(None),
+        });
+
+        // Register a live toggle inside Pause -> Settings -> PengVIn -> Mods
+        if let Some(reg_bool) = h.config.register_bool {
+            let state_ptr = Arc::as_ptr(&state) as usize;
+            let _ = reg_bool(
+                h.config.ctx,
+                PengvinUtf8::from_str("enabled"),
+                PengvinUtf8::from_str("Türkçe Yama Aktif"),
+                PengvinUtf8::from_str("Oyun içi metin ve altyazıları anlık olarak Türkçeleştirir."),
+                true,
+                Some(on_enabled_change),
+                state_ptr,
+            );
+        }
+
+        let worker_state = Arc::clone(&state);
+        if let Ok(handle) = thread::Builder::new()
+            .name("gta6-tr-pengvin".to_string())
+            .spawn(move || {
+                let _ = catch_unwind(AssertUnwindSafe(|| {
+                    worker_loop(worker_state, log, mem, dirs);
+                }));
+            })
+        {
+            if let Ok(mut guard) = state.worker.lock() {
+                *guard = Some(handle);
+            }
+        }
+
+        (*callbacks).user = Arc::into_raw(state) as usize;
+        (*callbacks).tick = None;
+        (*callbacks).overlay = None;
+        (*callbacks).on_key = None;
+        (*callbacks).on_mouse = None;
+        (*callbacks).on_gamepad = None;
+        (*callbacks).shutdown = Some(on_shutdown);
+        true
+    }))
+    .unwrap_or(false)
+}
