@@ -5,7 +5,9 @@
 //! - Uses PengVIn's guarded `host->memory.read` / `host->memory.write` for VRAM-coherent,
 //!   signal-safe PRD0 patching.
 //! - On ABI v1.1+, uses PengVIn's `host->memory_ext.run_guarded` for zero-copy, zero-syscall
-//!   2048B-stride scanning across anonymous `rw-p` XMem regions enumerated from `/proc/self/maps`.
+//!   2048B-stride scanning across title memory regions enumerated from `/proc/self/maps`
+//!   (including Vulkan unified-memory `/dev/dri/renderD*` & `/dev/nvidia*` inside `[4 MiB, 128 GiB)`,
+//!   `/memfd:`, `/dmabuf:`, and anonymous XMem regions, coalescing adjacent VMAs).
 //! - Registers a live toggle in `Pause -> Settings -> PengVIn -> Mods` (`enabled`), logs to
 //!   `.pengvin/logs/<mod-id>.log`, shows a startup toast, and joins its worker thread cleanly
 //!   on `callbacks->shutdown`.
@@ -358,13 +360,21 @@ unsafe extern "C" fn on_shutdown(user: usize) {
 
 /// Enumerate readable title/XMem regions from `/proc/self/maps`.
 ///
-/// PengVIn maps Xbox XMem physical stores via `memfd("title memory")` + `MAP_SHARED`
-/// (`rw-s`, path `/memfd:title memory (deleted)`), `udmabuf` (`anon_inode:dmabuf` / `/dmabuf:`),
-/// and write-watched dirty-tracked pages temporarily flipped to `PROT_READ` (`r--s` / `r--p`)
-/// inside `SPACE` (`4 MiB .. 128 GiB`, extended up to 46-bit). `host->memory.write` transparently
-/// handles write-watched pages via PengVIn's `Order::Dirty` fault handler.
+/// PengVIn maps Xbox unified title memory inside `SPACE` (`[4 MiB, 128 GiB)`) via:
+/// - Vulkan unified-memory GEM mappings (`/dev/dri/renderD*` on RADV/ANV, `/dev/nvidia*` on NVIDIA),
+/// - `memfd("title memory")` + `MAP_SHARED` (`rw-s`, path `/memfd:title memory (deleted)`),
+/// - `udmabuf` (`anon_inode:dmabuf` / `/dmabuf:`), and anonymous CPU-only XMem chunks,
+/// - plus dirty write-watched pages temporarily flipped to `PROT_READ` (`r--s` / `r--p`).
+///
+/// `host->memory.write` transparently handles write-watched pages via PengVIn's `Order::Dirty`
+/// fault handler and notifies VRAM coherence. Adjacent VMAs of the same tier are coalesced so
+/// tens of thousands of `/dev/dri/renderD128` stream-pager VMAs collapse into contiguous slabs.
 fn collect_linux_rw_regions() -> Vec<RwRegion> {
-    let mut regions = Vec::with_capacity(256);
+    const TITLE_VA_START: usize = 0x0040_0000; // 4 MiB
+    const TITLE_VA_END: usize = 0x20_0000_0000; // 128 GiB (PengVIn unified memory SPACE)
+    const TITLE_VA_EXT_END: usize = 0x4000_0000_0000; // 46-bit SMEM shadow ceiling
+
+    let mut regions = Vec::with_capacity(512);
     let Ok(f) = File::open("/proc/self/maps") else {
         return regions;
     };
@@ -402,13 +412,25 @@ fn collect_linux_rw_regions() -> Vec<RwRegion> {
         let _inode = cols.next();
         let path_first = cols.next().unwrap_or("");
 
+        let in_title_va_space = (TITLE_VA_START..TITLE_VA_END).contains(&start);
+        let in_ext_title_space = (TITLE_VA_START..TITLE_VA_EXT_END).contains(&start);
+
+        // GPU/DRM unified-memory mappings are ONLY scanned strictly inside PengVIn's title VA
+        // window `[4 MiB, 128 GiB)` — never driver command rings or MMIO mapped in high 0x7f... VA.
+        let is_gpu_title_mem = in_title_va_space
+            && (path_first.starts_with("/dev/dri/renderD")
+                || path_first.starts_with("/dev/dri/card")
+                || path_first.starts_with("/dev/nvidia")
+                || path_first == "/dev/kfd");
+
         if path_first == "[stack]"
             || path_first == "[vvar]"
             || path_first == "[vdso]"
             || path_first == "[vsyscall]"
             || (path_first.starts_with("/dev/")
                 && !path_first.starts_with("/dev/shm/")
-                && path_first != "/dev/zero")
+                && path_first != "/dev/zero"
+                && !is_gpu_title_mem)
         {
             continue;
         }
@@ -421,16 +443,19 @@ fn collect_linux_rw_regions() -> Vec<RwRegion> {
         let is_anon = path_first.is_empty() || path_first.starts_with("[anon");
         let is_heap = path_first == "[heap]";
         let is_title_backing = is_memfd || is_dmabuf || is_shm || is_anon || is_heap;
-        let in_title_space = (0x0040_0000..0x4000_0000_0000).contains(&start);
 
-        if is_title_backing {
+        if is_gpu_title_mem {
+            if is_exec && !is_write {
+                continue;
+            }
+        } else if is_title_backing {
             // Skip pure executable code mappings (`r-xp` / `r-xs`).
             if is_exec && !is_write {
                 continue;
             }
             // Read-only (`r--s` / `r--p`) is only scanned for PengVIn memfd/dmabuf or
             // anonymous regions inside PengVIn's title address window (dirty write-watch).
-            if !is_write && !is_memfd && !is_dmabuf && !in_title_space {
+            if !is_write && !is_memfd && !is_dmabuf && !in_ext_title_space {
                 continue;
             }
         } else {
@@ -451,15 +476,18 @@ fn collect_linux_rw_regions() -> Vec<RwRegion> {
         }
 
         // Priority tiers:
-        //   0 = PengVIn memfd/dmabuf title stores & title SPACE (4 MiB .. 46-bit)
-        //   1 = other anonymous/heap/shm RW regions
-        //   2 = small writable file-backed data segments
-        let tier = if !is_title_backing {
-            2
-        } else if is_memfd || is_dmabuf || in_title_space {
+        //   0 = PengVIn memfd/dmabuf/anon title stores inside title VA space (fast CPU RAM)
+        //   1 = PengVIn unified memory DRM/GPU title mappings inside [4 MiB, 128 GiB)
+        //   2 = other anonymous/heap/shm RW regions
+        //   3 = small writable file-backed data segments
+        let tier = if is_gpu_title_mem {
+            1
+        } else if !is_title_backing {
+            3
+        } else if is_memfd || is_dmabuf || in_ext_title_space {
             0
         } else {
-            1
+            2
         };
         regions.push(RwRegion {
             base: start,
@@ -468,7 +496,18 @@ fn collect_linux_rw_regions() -> Vec<RwRegion> {
         });
     }
     regions.sort_unstable_by_key(|r| (r.tier, r.base));
-    regions
+
+    let mut coalesced: Vec<RwRegion> = Vec::with_capacity(regions.len().min(512));
+    for r in regions {
+        if let Some(last) = coalesced.last_mut() {
+            if last.tier == r.tier && last.base.saturating_add(last.size) == r.base {
+                last.size = last.size.saturating_add(r.size);
+                continue;
+            }
+        }
+        coalesced.push(r);
+    }
+    coalesced
 }
 
 fn scan_range(
@@ -834,8 +873,10 @@ fn worker_loop(
             ));
         }
 
+        // `/proc/self/maps` on PengVIn can exceed 50k lines; once hot gigs are locked in,
+        // refresh the full VMA list every ~2 s (`tick % 80`) while hot gigs rescan every tick.
         let refresh_regions =
-            fast_test || hot.is_empty() || cached_regions.is_empty() || tick % 12 == 0;
+            fast_test || hot.is_empty() || cached_regions.is_empty() || tick % 80 == 0;
         if refresh_regions {
             cached_regions = collect_linux_rw_regions();
         }
@@ -865,7 +906,7 @@ fn worker_loop(
             }
             (f, p)
         } else if hot.is_empty() {
-            let stride_q = if pass % 15 == 0 { 32 } else { 256 };
+            let stride_q = if pass % 6 == 0 { 32 } else { 256 };
             let mut f = 0;
             let mut p = 0;
             for r in &cached_regions {
@@ -878,7 +919,7 @@ fn worker_loop(
                     r.base,
                     r.size,
                     stride_q,
-                    false,
+                    r.tier == 1,
                     &state.stop,
                     &table,
                     &mut tracked,
@@ -907,7 +948,7 @@ fn worker_loop(
                 &log,
             );
             if refresh_regions {
-                let do_cold = tick % 24 == 0;
+                let do_cold = tick % 160 == 0;
                 let (nf, np) = scan_new_and_cold(
                     &mem,
                     &cached_regions,
@@ -927,20 +968,37 @@ fn worker_loop(
             (f, p)
         };
 
-        if found > 0 || pass == 1 {
-            let tier0_count = cached_regions.iter().filter(|r| r.tier == 0).count();
-            let total_mb: usize = cached_regions.iter().map(|r| r.size).sum::<usize>() >> 20;
+        let elapsed_ms = scan_t0.elapsed().as_millis() as u64;
+        if found > 0 || pass == 1 || (pass == 5 && tracked.is_empty()) {
+            let mut t0_cnt = 0usize;
+            let mut t0_bytes = 0usize;
+            let mut t1_cnt = 0usize;
+            let mut t1_bytes = 0usize;
+            let mut total_bytes = 0usize;
+            for r in &cached_regions {
+                total_bytes += r.size;
+                if r.tier == 0 {
+                    t0_cnt += 1;
+                    t0_bytes += r.size;
+                } else if r.tier == 1 {
+                    t1_cnt += 1;
+                    t1_bytes += r.size;
+                }
+            }
             log.log(&format!(
-                "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_gigs={}, regions={} (t0={}, {} MB), ms={}",
+                "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_gigs={}, regions={} (t0={}/{}MB, drm={}/{}MB, total={}MB), ms={}",
                 pass,
                 found,
                 patched,
                 tracked.len(),
                 hot.gigs.len(),
                 cached_regions.len(),
-                tier0_count,
-                total_mb,
-                scan_t0.elapsed().as_millis()
+                t0_cnt,
+                t0_bytes >> 20,
+                t1_cnt,
+                t1_bytes >> 20,
+                total_bytes >> 20,
+                elapsed_ms
             ));
         }
 
@@ -953,7 +1011,14 @@ fn worker_loop(
         }
 
         tick = tick.wrapping_add(1);
-        thread::sleep(Duration::from_millis(if hot.is_empty() { 200 } else { 25 }));
+        let sleep_ms = if hot.is_empty() {
+            200
+        } else if elapsed_ms >= 40 {
+            (elapsed_ms * 2).min(250)
+        } else {
+            25
+        };
+        thread::sleep(Duration::from_millis(sleep_ms));
     }
 
     log.log("gta6_tr PengVIn worker stopped cleanly.");

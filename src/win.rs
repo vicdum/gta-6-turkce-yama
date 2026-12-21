@@ -86,7 +86,6 @@ extern "C" {
         fault_off: *mut usize,
     ) -> usize;
     fn gta6_tr_seh_copy(dst: *mut u8, src: *const u8, len: usize) -> i32;
-    fn gta6_tr_seh_read(src: *const u8, dst: *mut u8, len: usize) -> i32;
 }
 
 static MODULE_HANDLE: AtomicUsize = AtomicUsize::new(0);
@@ -189,17 +188,9 @@ impl MemAccess for WinMem {
     }
 
     fn read_fast(&self, addr: usize, out: &mut [u8]) -> bool {
-        if addr < 0x10000 || out.is_empty() {
-            return false;
-        }
-        #[cfg(has_seh_scan)]
-        {
-            unsafe { gta6_tr_seh_read(addr as *const u8, out.as_mut_ptr(), out.len()) != 0 }
-        }
-        #[cfg(not(has_seh_scan))]
-        {
-            self.read(addr, out)
-        }
+        // Route header/pointer validation probes through ReadProcessMemory instead of SEH memcpy
+        // so host VEH handlers (VODKA/LARP) never log first-chance 0xc0000005 on page boundaries.
+        self.read(addr, out)
     }
 
     fn fast_copy_in_place(&self, dst: usize, src: *const u8, len: usize) -> bool {

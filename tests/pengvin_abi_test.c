@@ -256,13 +256,26 @@ int main(int argc, char **argv) {
     uint8_t *arena_ro = mmap(NULL, 0x10000, PROT_READ | PROT_WRITE, MAP_SHARED, fd2, 0);
     assert(arena_ro != MAP_FAILED);
 
+    /* 3. Adjacent coalesced MAP_SHARED VMAs (simulating contiguous stream_pager DRM slabs) */
+    int fd3a = memfd_create("title memory", MFD_CLOEXEC);
+    int fd3b = memfd_create("title memory", MFD_CLOEXEC);
+    assert(fd3a >= 0 && fd3b >= 0);
+    assert(ftruncate(fd3a, 0x10000) == 0 && ftruncate(fd3b, 0x10000) == 0);
+    uint8_t *coalesce_res = mmap(NULL, 0x20000, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    assert(coalesce_res != MAP_FAILED);
+    assert(mmap(coalesce_res, 0x10000, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd3a, 0) == coalesce_res);
+    assert(mmap(coalesce_res + 0x10000, 0x10000, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd3b, 0) == coalesce_res + 0x10000);
+    uint8_t *arena_coal = coalesce_res + 0x10100; /* 256B-aligned inside 2nd coalesced VMA */
+
     const char *origs[4] = { "Settings", "Flourish", "Study", "Checking Account" };
     const char *expect[4] = { "Ayarlar", "\xC5\x9Eov Yap", "\xC4\xB0ncele", "Vadesiz Hesap" };
 
     uintptr_t ent_base_rw = 0, str_ptrs_rw[4];
     uintptr_t ent_base_ro = 0, str_ptrs_ro[4];
+    uintptr_t ent_base_coal = 0, str_ptrs_coal[4];
     build_prd0(arena_rw, origs, &ent_base_rw, str_ptrs_rw);
     build_prd0(arena_ro, origs, &ent_base_ro, str_ptrs_ro);
+    build_prd0(arena_coal, origs, &ent_base_coal, str_ptrs_coal);
 
     /* Flip arena_ro to PROT_READ (r--s) to simulate PengVIn mem::dirty write-watch */
     assert(mprotect(arena_ro, 0x10000, PROT_READ) == 0);
@@ -300,11 +313,13 @@ int main(int argc, char **argv) {
     assert(cbs.shutdown != NULL);
 
     for (int t = 0; t < 60; t++) {
-        uint64_t p0 = 0, p1 = 0;
+        uint64_t p0 = 0, p1 = 0, p2 = 0;
         memcpy(&p0, (void *)(ent_base_rw + 8), 8);
         memcpy(&p1, (void *)(ent_base_ro + 8), 8);
+        memcpy(&p2, (void *)(ent_base_coal + 8), 8);
         if (strcmp((const char *)(uintptr_t)p0, "Settings") != 0 &&
-            strcmp((const char *)(uintptr_t)p1, "Settings") != 0) break;
+            strcmp((const char *)(uintptr_t)p1, "Settings") != 0 &&
+            strcmp((const char *)(uintptr_t)p2, "Settings") != 0) break;
         usleep(50000);
     }
 
@@ -322,6 +337,14 @@ int main(int argc, char **argv) {
         memcpy(&p, (void *)(ent_base_ro + i * 16 + 8), 8);
         const char *got = (const char *)(uintptr_t)p;
         printf("  [r--s] '%s' -> '%s' (in_place=%d)\n", origs[i], got, (uintptr_t)p == str_ptrs_ro[i]);
+        assert(strcmp(got, expect[i]) == 0);
+    }
+    printf("Checking coalesced adjacent VMAs (256B-aligned) PRD0:\n");
+    for (int i = 0; i < 4; i++) {
+        uint64_t p = 0;
+        memcpy(&p, (void *)(ent_base_coal + i * 16 + 8), 8);
+        const char *got = (const char *)(uintptr_t)p;
+        printf("  [coal] '%s' -> '%s' (in_place=%d)\n", origs[i], got, (uintptr_t)p == str_ptrs_coal[i]);
         assert(strcmp(got, expect[i]) == 0);
     }
 

@@ -11,7 +11,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::time::Instant;
 
-pub const LOADER_VERSION: &str = "3.7.1";
+pub const LOADER_VERSION: &str = "3.7.2";
 
 pub const PRD0_MAGIC_AND_VER: u64 = 0x0000_007A_5052_4430; // "0DRP" + u32(0x7a)
 pub const SEC_ENTRIES: u32 = 0xA847_8889;
