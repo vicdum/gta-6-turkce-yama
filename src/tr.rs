@@ -11,7 +11,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::time::Instant;
 
-pub const LOADER_VERSION: &str = "3.7.0";
+pub const LOADER_VERSION: &str = "3.7.1";
 
 pub const PRD0_MAGIC_AND_VER: u64 = 0x0000_007A_5052_4430; // "0DRP" + u32(0x7a)
 pub const SEC_ENTRIES: u32 = 0xA847_8889;
@@ -553,7 +553,7 @@ pub fn try_patch_live_prd0(
     }
 
     let sec_ptr = read_u64(&hdr, 0x38) as usize;
-    if sec_ptr < 0x1_0000 || (0x5000_0000..0x5100_0000).contains(&sec_ptr) {
+    if sec_ptr < 0x1_0000 {
         return None;
     }
 

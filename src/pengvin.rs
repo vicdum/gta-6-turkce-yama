@@ -104,7 +104,9 @@ pub struct PengvinConfigApi {
             user: usize,
         ) -> u32,
     >,
-    pub _rest: [usize; 12],
+    pub _reg_other: [usize; 4],
+    pub get_bool: Option<unsafe extern "C" fn(ctx: usize, id: u32) -> bool>,
+    pub _rest: [usize; 7],
 }
 
 #[repr(C)]
@@ -262,12 +264,16 @@ struct GuardScanArgs {
     out: *mut usize,
     max_out: usize,
     found: usize,
+    /// Offset of the probe currently being read so a SIGSEGV/SIGBUS skips only the
+    /// faulting 4 KiB page (`run_guarded`'s `out_addr` reports RIP, not si_addr).
+    last_off: usize,
 }
 
 unsafe extern "C" fn guard_scan_cb(arg: usize) {
     let a = &mut *(arg as *mut GuardScanArgs);
     let mut off = 0usize;
     while off + 8 <= a.len {
+        std::ptr::write_volatile(&mut a.last_off, off);
         let val = std::ptr::read_volatile((a.base + off) as *const u64);
         if val == PRD0_MAGIC_AND_VER && a.found < a.max_out {
             *a.out.add(a.found) = a.base + off;
@@ -350,7 +356,13 @@ unsafe extern "C" fn on_shutdown(user: usize) {
     }));
 }
 
-/// Enumerate readable/writable private regions from `/proc/self/maps`.
+/// Enumerate readable title/XMem regions from `/proc/self/maps`.
+///
+/// PengVIn maps Xbox XMem physical stores via `memfd("title memory")` + `MAP_SHARED`
+/// (`rw-s`, path `/memfd:title memory (deleted)`), `udmabuf` (`anon_inode:dmabuf` / `/dmabuf:`),
+/// and write-watched dirty-tracked pages temporarily flipped to `PROT_READ` (`r--s` / `r--p`)
+/// inside `SPACE` (`4 MiB .. 128 GiB`, extended up to 46-bit). `host->memory.write` transparently
+/// handles write-watched pages via PengVIn's `Order::Dirty` fault handler.
 fn collect_linux_rw_regions() -> Vec<RwRegion> {
     let mut regions = Vec::with_capacity(256);
     let Ok(f) = File::open("/proc/self/maps") else {
@@ -361,9 +373,13 @@ fn collect_linux_rw_regions() -> Vec<RwRegion> {
         let mut cols = line.split_whitespace();
         let Some(range) = cols.next() else { continue };
         let Some(perms) = cols.next() else { continue };
-        if perms != "rw-p" {
+        let pb = perms.as_bytes();
+        if pb.len() < 4 || pb[0] != b'r' {
             continue;
         }
+        let is_write = pb[1] == b'w';
+        let is_exec = pb[2] == b'x';
+
         let Some((s_hex, e_hex)) = range.split_once('-') else {
             continue;
         };
@@ -384,25 +400,63 @@ fn collect_linux_rw_regions() -> Vec<RwRegion> {
         let _offset = cols.next();
         let _dev = cols.next();
         let _inode = cols.next();
-        let path = cols.next().unwrap_or("");
+        let path_first = cols.next().unwrap_or("");
 
-        if path == "[stack]"
-            || path == "[vvar]"
-            || path == "[vdso]"
-            || path == "[vsyscall]"
-            || path.starts_with("/dev/")
+        if path_first == "[stack]"
+            || path_first == "[vvar]"
+            || path_first == "[vdso]"
+            || path_first == "[vsyscall]"
+            || (path_first.starts_with("/dev/")
+                && !path_first.starts_with("/dev/shm/")
+                && path_first != "/dev/zero")
         {
             continue;
         }
-        let is_anon = path.is_empty() || path.starts_with("[anon");
-        let is_heap = path == "[heap]";
-        if !is_anon && !is_heap && size > MAX_MAPPED_SCAN_SIZE {
-            continue;
+
+        let is_memfd = path_first.starts_with("/memfd:");
+        let is_dmabuf = path_first.starts_with("/dmabuf")
+            || path_first.starts_with("anon_inode:dmabuf")
+            || path_first.contains("udmabuf");
+        let is_shm = path_first.starts_with("/dev/shm/") || path_first == "/dev/zero";
+        let is_anon = path_first.is_empty() || path_first.starts_with("[anon");
+        let is_heap = path_first == "[heap]";
+        let is_title_backing = is_memfd || is_dmabuf || is_shm || is_anon || is_heap;
+        let in_title_space = (0x0040_0000..0x4000_0000_0000).contains(&start);
+
+        if is_title_backing {
+            // Skip pure executable code mappings (`r-xp` / `r-xs`).
+            if is_exec && !is_write {
+                continue;
+            }
+            // Read-only (`r--s` / `r--p`) is only scanned for PengVIn memfd/dmabuf or
+            // anonymous regions inside PengVIn's title address window (dirty write-watch).
+            if !is_write && !is_memfd && !is_dmabuf && !in_title_space {
+                continue;
+            }
+        } else {
+            // Regular file-backed mapping: only consider small writable non-exec data segments,
+            // skipping system libraries, fonts, caches, and our own .trbin.
+            if !is_write || is_exec || size > MAX_MAPPED_SCAN_SIZE {
+                continue;
+            }
+            if path_first.starts_with("/usr/")
+                || path_first.starts_with("/lib")
+                || path_first.starts_with("/etc/")
+                || path_first.contains(".so")
+                || path_first.ends_with(".trbin")
+                || path_first.contains("/.cache/")
+            {
+                continue;
+            }
         }
-        // PengVIn XMem allocates Xbox title memory from 4 GiB up to 46-bit addresses.
-        let tier = if !is_anon && !is_heap {
+
+        // Priority tiers:
+        //   0 = PengVIn memfd/dmabuf title stores & title SPACE (4 MiB .. 46-bit)
+        //   1 = other anonymous/heap/shm RW regions
+        //   2 = small writable file-backed data segments
+        let tier = if !is_title_backing {
             2
-        } else if (0x1_0000_0000..0x4000_0000_0000).contains(&start) {
+        } else if is_memfd || is_dmabuf || in_title_space {
             0
         } else {
             1
@@ -460,16 +514,17 @@ fn scan_range(
                     out: matches.as_mut_ptr(),
                     max_out: matches.len(),
                     found: 0,
+                    last_off: 0,
                 };
                 let mut sig = 0u32;
-                let mut fault_addr = 0usize;
+                let mut fault_rip = 0usize;
                 let ok = unsafe {
                     run_guarded(
                         mem.guard_ctx,
                         guard_scan_cb,
                         &mut args as *mut GuardScanArgs as usize,
                         &mut sig,
-                        &mut fault_addr,
+                        &mut fault_rip,
                     )
                 };
                 for &match_addr in &matches[..args.found] {
@@ -487,12 +542,15 @@ fn scan_range(
                     }
                 }
                 if !ok {
-                    // Concurrent unmap/mprotect mid-slice: skip past the faulting page cleanly.
-                    if fault_addr >= cur && fault_addr < slice_end {
-                        cur = (fault_addr + 0x1000) & !0xFFF;
+                    // Concurrent unmap/mprotect mid-slice: `args.last_off` records the exact
+                    // faulting read offset (PengVIn's `out_addr` is RIP, not si_addr).
+                    let fault_va = probe_start.saturating_add(args.last_off);
+                    let next_page = (fault_va.saturating_add(0x1000)) & !0xFFF;
+                    cur = if next_page > cur && next_page <= slice_end {
+                        next_page
                     } else {
-                        cur = slice_end;
-                    }
+                        slice_end
+                    };
                     continue;
                 }
             }
@@ -870,13 +928,18 @@ fn worker_loop(
         };
 
         if found > 0 || pass == 1 {
+            let tier0_count = cached_regions.iter().filter(|r| r.tier == 0).count();
+            let total_mb: usize = cached_regions.iter().map(|r| r.size).sum::<usize>() >> 20;
             log.log(&format!(
-                "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_gigs={}, ms={}",
+                "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_gigs={}, regions={} (t0={}, {} MB), ms={}",
                 pass,
                 found,
                 patched,
                 tracked.len(),
                 hot.gigs.len(),
+                cached_regions.len(),
+                tier0_count,
+                total_mb,
                 scan_t0.elapsed().as_millis()
             ));
         }
@@ -965,7 +1028,7 @@ pub unsafe extern "C" fn pengvin_mod_entry(
         // Register a live toggle inside Pause -> Settings -> PengVIn -> Mods
         if let Some(reg_bool) = h.config.register_bool {
             let state_ptr = Arc::as_ptr(&state) as usize;
-            let _ = reg_bool(
+            let cfg_id = reg_bool(
                 h.config.ctx,
                 PengvinUtf8::from_str("enabled"),
                 PengvinUtf8::from_str("Türkçe Yama Aktif"),
@@ -974,6 +1037,13 @@ pub unsafe extern "C" fn pengvin_mod_entry(
                 Some(on_enabled_change),
                 state_ptr,
             );
+            if cfg_id != 0 {
+                if let Some(get_bool) = h.config.get_bool {
+                    state
+                        .enabled
+                        .store(get_bool(h.config.ctx, cfg_id), Ordering::Relaxed);
+                }
+            }
         }
 
         let worker_state = Arc::clone(&state);

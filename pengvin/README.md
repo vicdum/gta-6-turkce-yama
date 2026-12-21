@@ -1,6 +1,6 @@
 # GTA VI Türkçe Yama (PengVIn — Yerel Linux Modu)
 
-Grand Theft Auto VI (GTA 6) için açık kaynaklı, ücretsiz ve sansürsüz **%100 Türkçe yama** (`v1.1.0` / yükleyici `v3.7.0`).
+Grand Theft Auto VI (GTA 6) için açık kaynaklı, ücretsiz ve sansürsüz **%100 Türkçe yama** (`v1.1.1` / yükleyici `v3.7.1`).
 
 ## Özellikler
 

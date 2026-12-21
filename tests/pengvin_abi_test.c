@@ -28,7 +28,9 @@ typedef struct {
     pengvin_config_id_t (*register_bool)(
         uintptr_t, pengvin_utf8_t, pengvin_utf8_t, pengvin_utf8_t,
         bool, pengvin_config_bool_fn, uintptr_t);
-    uintptr_t _rest[12];
+    uintptr_t _reg_other[4];
+    bool (*get_bool)(uintptr_t ctx, pengvin_config_id_t id);
+    uintptr_t _rest[7];
 } pengvin_config_api_t;
 
 typedef struct {
@@ -85,6 +87,7 @@ typedef struct {
 
 typedef bool (*pengvin_mod_entry_fn)(const pengvin_host_api_t *, pengvin_mod_callbacks_t *);
 
+_Static_assert(offsetof(pengvin_config_api_t, get_bool) == 48, "config.get_bool offset != 48");
 _Static_assert(offsetof(pengvin_host_api_t, mod_dir) == 704, "mod_dir offset != 704");
 _Static_assert(offsetof(pengvin_host_api_t, memory_ext) == 752, "memory_ext offset != 752");
 _Static_assert(sizeof(pengvin_host_api_t) == 808, "host prefix size != 808");
@@ -131,6 +134,14 @@ static pengvin_config_id_t host_reg_bool(
     return 1;
 }
 
+static bool host_get_bool(uintptr_t ctx, pengvin_config_id_t id) {
+    (void)ctx;
+    return id == 1;
+}
+
+static uintptr_t g_ro_memfd_base = 0;
+static size_t g_ro_memfd_len = 0;
+
 static bool host_read(uintptr_t addr, uint8_t *out, size_t len) {
     if (sigsetjmp(g_jmp, 1) == 0) {
         g_in_guard = 1;
@@ -143,6 +154,12 @@ static bool host_read(uintptr_t addr, uint8_t *out, size_t len) {
 }
 
 static bool host_write(uintptr_t addr, const uint8_t *data, size_t len) {
+    /* Simulate PengVIn Order::Dirty transparently unlocking a write-watched r--s page */
+    if (g_ro_memfd_base != 0 && addr >= g_ro_memfd_base && addr + len <= g_ro_memfd_base + g_ro_memfd_len) {
+        uintptr_t pg = addr & ~(uintptr_t)0xFFF;
+        size_t span = ((addr + len - pg) + 0xFFF) & ~(size_t)0xFFF;
+        mprotect((void *)pg, span, PROT_READ | PROT_WRITE);
+    }
     if (sigsetjmp(g_jmp, 1) == 0) {
         g_in_guard = 1;
         memcpy((void *)addr, data, len);
@@ -151,6 +168,40 @@ static bool host_write(uintptr_t addr, const uint8_t *data, size_t len) {
     }
     g_in_guard = 0;
     return false;
+}
+
+static void build_prd0(uint8_t *arena, const char *origs[4], uintptr_t *out_ent_base, uintptr_t out_str_ptrs[4]) {
+    uintptr_t base = (uintptr_t)arena;
+    uintptr_t sec_base = base + 0x0100;
+    uintptr_t ent_base = base + 0x0200;
+    uintptr_t str_base = base + 0x0400;
+    size_t str_off = 0;
+    for (int i = 0; i < 4; i++) {
+        size_t l = strlen(origs[i]) + 1;
+        out_str_ptrs[i] = str_base + str_off;
+        memcpy((void *)out_str_ptrs[i], origs[i], l);
+        str_off += l;
+    }
+    for (int i = 0; i < 4; i++) {
+        uint64_t id = 0x1000 + (uint64_t)i;
+        uint64_t p = (uint64_t)out_str_ptrs[i];
+        memcpy((void *)(ent_base + i * 16), &id, 8);
+        memcpy((void *)(ent_base + i * 16 + 8), &p, 8);
+    }
+    struct { uint32_t sid; uint32_t sz; uint64_t ptr; } secs[4] = {
+        { 0xA8478889u, 4 * 16, ent_base },
+        { 0x99331089u, 16, base + 0x0800 },
+        { 0x00000101u, 64, base + 0x0900 },
+        { 0x00000010u, (uint32_t)str_off, str_base },
+    };
+    memcpy((void *)sec_base, secs, sizeof(secs));
+    uint64_t magic = 0x0000007A50524430ULL;
+    uint32_t sec_cnt = 4;
+    memcpy((void *)(base + 0x10), &magic, 8);
+    memcpy((void *)(base + 0x38), &sec_base, 8);
+    memcpy((void *)(base + 0x48), &sec_cnt, 4);
+    memcpy((void *)(base + 0x4C), &sec_cnt, 4);
+    *out_ent_base = ent_base;
 }
 
 static bool host_run_guarded(
@@ -190,44 +241,33 @@ int main(int argc, char **argv) {
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGBUS, &sa, NULL);
 
-    uint8_t *arena = mmap(NULL, 0x20000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    assert(arena != MAP_FAILED);
-    assert(mprotect(arena + 0x10000, 0x10000, PROT_NONE) == 0);
+    /* 1. PengVIn-accurate MAP_SHARED memfd ("title memory") -> shows as rw-s /memfd:title memory */
+    int fd1 = memfd_create("title memory", MFD_CLOEXEC);
+    assert(fd1 >= 0);
+    assert(ftruncate(fd1, 0x20000) == 0);
+    uint8_t *arena_rw = mmap(NULL, 0x20000, PROT_READ | PROT_WRITE, MAP_SHARED, fd1, 0);
+    assert(arena_rw != MAP_FAILED);
+    assert(mprotect(arena_rw + 0x10000, 0x10000, PROT_NONE) == 0);
+
+    /* 2. PengVIn-accurate write-watched memfd -> shows as r--s /memfd:title memory */
+    int fd2 = memfd_create("title memory", MFD_CLOEXEC);
+    assert(fd2 >= 0);
+    assert(ftruncate(fd2, 0x10000) == 0);
+    uint8_t *arena_ro = mmap(NULL, 0x10000, PROT_READ | PROT_WRITE, MAP_SHARED, fd2, 0);
+    assert(arena_ro != MAP_FAILED);
 
     const char *origs[4] = { "Settings", "Flourish", "Study", "Checking Account" };
     const char *expect[4] = { "Ayarlar", "\xC5\x9Eov Yap", "\xC4\xB0ncele", "Vadesiz Hesap" };
 
-    uintptr_t base = (uintptr_t)arena;
-    uintptr_t sec_base = base + 0x0100;
-    uintptr_t ent_base = base + 0x0200;
-    uintptr_t str_base = base + 0x0400;
-    uintptr_t str_ptrs[4];
-    size_t str_off = 0;
-    for (int i = 0; i < 4; i++) {
-        size_t l = strlen(origs[i]) + 1;
-        str_ptrs[i] = str_base + str_off;
-        memcpy((void *)str_ptrs[i], origs[i], l);
-        str_off += l;
-    }
-    for (int i = 0; i < 4; i++) {
-        uint64_t id = 0x1000 + (uint64_t)i;
-        uint64_t p = (uint64_t)str_ptrs[i];
-        memcpy((void *)(ent_base + i * 16), &id, 8);
-        memcpy((void *)(ent_base + i * 16 + 8), &p, 8);
-    }
-    struct { uint32_t sid; uint32_t sz; uint64_t ptr; } secs[4] = {
-        { 0xA8478889u, 4 * 16, ent_base },
-        { 0x99331089u, 16, base + 0x0800 },
-        { 0x00000101u, 64, base + 0x0900 },
-        { 0x00000010u, (uint32_t)str_off, str_base },
-    };
-    memcpy((void *)sec_base, secs, sizeof(secs));
-    uint64_t magic = 0x0000007A50524430ULL;
-    uint32_t sec_cnt = 4;
-    memcpy((void *)(base + 0x10), &magic, 8);
-    memcpy((void *)(base + 0x38), &sec_base, 8);
-    memcpy((void *)(base + 0x48), &sec_cnt, 4);
-    memcpy((void *)(base + 0x4C), &sec_cnt, 4);
+    uintptr_t ent_base_rw = 0, str_ptrs_rw[4];
+    uintptr_t ent_base_ro = 0, str_ptrs_ro[4];
+    build_prd0(arena_rw, origs, &ent_base_rw, str_ptrs_rw);
+    build_prd0(arena_ro, origs, &ent_base_ro, str_ptrs_ro);
+
+    /* Flip arena_ro to PROT_READ (r--s) to simulate PengVIn mem::dirty write-watch */
+    assert(mprotect(arena_ro, 0x10000, PROT_READ) == 0);
+    g_ro_memfd_base = (uintptr_t)arena_ro;
+    g_ro_memfd_len = 0x10000;
 
     void *so = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!so) {
@@ -247,6 +287,7 @@ int main(int argc, char **argv) {
     host.log = host_log;
     host.toast = host_toast;
     host.config.register_bool = host_reg_bool;
+    host.config.get_bool = host_get_bool;
     host.memory.read = host_read;
     host.memory.write = host_write;
     host.memory_ext.run_guarded = host_run_guarded;
@@ -259,17 +300,28 @@ int main(int argc, char **argv) {
     assert(cbs.shutdown != NULL);
 
     for (int t = 0; t < 60; t++) {
-        uint64_t p0 = 0;
-        memcpy(&p0, (void *)(ent_base + 8), 8);
-        if (strcmp((const char *)(uintptr_t)p0, "Settings") != 0) break;
+        uint64_t p0 = 0, p1 = 0;
+        memcpy(&p0, (void *)(ent_base_rw + 8), 8);
+        memcpy(&p1, (void *)(ent_base_ro + 8), 8);
+        if (strcmp((const char *)(uintptr_t)p0, "Settings") != 0 &&
+            strcmp((const char *)(uintptr_t)p1, "Settings") != 0) break;
         usleep(50000);
     }
 
+    printf("Checking MAP_SHARED rw-s memfd PRD0:\n");
     for (int i = 0; i < 4; i++) {
         uint64_t p = 0;
-        memcpy(&p, (void *)(ent_base + i * 16 + 8), 8);
+        memcpy(&p, (void *)(ent_base_rw + i * 16 + 8), 8);
         const char *got = (const char *)(uintptr_t)p;
-        printf("  '%s' -> '%s' (in_place=%d)\n", origs[i], got, (uintptr_t)p == str_ptrs[i]);
+        printf("  [rw-s] '%s' -> '%s' (in_place=%d)\n", origs[i], got, (uintptr_t)p == str_ptrs_rw[i]);
+        assert(strcmp(got, expect[i]) == 0);
+    }
+    printf("Checking MAP_SHARED r--s (dirty write-watched) memfd PRD0:\n");
+    for (int i = 0; i < 4; i++) {
+        uint64_t p = 0;
+        memcpy(&p, (void *)(ent_base_ro + i * 16 + 8), 8);
+        const char *got = (const char *)(uintptr_t)p;
+        printf("  [r--s] '%s' -> '%s' (in_place=%d)\n", origs[i], got, (uintptr_t)p == str_ptrs_ro[i]);
         assert(strcmp(got, expect[i]) == 0);
     }
 
