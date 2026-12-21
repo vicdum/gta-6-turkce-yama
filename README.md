@@ -3,7 +3,7 @@
 # GTA 6 Türkçe Yama — Windows + PengVIn (Linux) İçin İlk Yerel %100 Türkçe Altyazı ve Menü
 
 [![Sürüm](https://img.shields.io/github/v/release/vicdum/gta-6-turkce-yama?label=Sürüm&color=2ea44f&style=flat-square)](../../releases/latest)
-[![Yükleyici](https://img.shields.io/badge/Yükleyici-v3.7.0%20Rust%20DLL%20%2B%20.so-d97706?style=flat-square)](../../releases/latest)
+[![Yükleyici](https://img.shields.io/badge/Yükleyici-v3.7.1%20Rust%20DLL%20%2B%20.so-d97706?style=flat-square)](../../releases/latest)
 [![PengVIn](https://img.shields.io/badge/PengVIn%20Linux-İlk%20Yerel%20ABI%20v1%20Modu-0ea5e9?style=flat-square)](#pengvin-linux--yerel-so-mod-paketi)
 [![Kapsam](https://img.shields.io/badge/Satır-450.175%20Benzersiz%20(%25100)-2563eb?style=flat-square)](#çeviri-kapsamı)
 [![Uyumluluk](https://img.shields.io/badge/Başlatıcı-PengVIn%20|%20PortWatch%20|%20VODKA%20|%20victory--bogdy%20|%20LARP%20|%20ReVive-6d28d9?style=flat-square)](#gta-6-türkçe-yama-nasıl-kurulur)
@@ -114,16 +114,16 @@ Expand-Archive "$env:USERPROFILE\Downloads\GTA6-Turkce-Yama.zip" "$env:LOCALAPPD
 
 Oyun açıldıktan birkaç saniye sonra `mods` klasöründe `gta6_tr.log` dosyası oluşur. Yüklenen satır sayısını ve yamalanan bellek bloklarını buradan kontrol edebilirsiniz.
 
-### Dosya Doğrulama (SHA-256 — `v1.1.0`)
+### Dosya Doğrulama (SHA-256 — `v1.1.1`)
 
 İndirdiğiniz paketin orijinal ve değiştirilmemiş olduğunu PowerShell (`Get-FileHash`) veya Linux (`sha256sum`) üzerinden doğrulayabilirsiniz:
 
 | Dosya | Platform | Boyut | SHA-256 |
 | :--- | :--- | ---: | :--- |
-| `GTA6-Turkce-Yama.zip` | Windows (Tek DLL) | 13.519.243 B | `6607609901ec346f822f4cd4ab782a204383608945955becfebcdbab4a7baf56` |
-| `gta6_tr.dll` (`v3.7.0`) | Windows x64 | 26.424.832 B | `498abef6be7fe684a84216bca11657ac8f35c6fd970e6c97a930a72d5ae21dd9` |
-| `GTA6-Turkce-Yama-PengVIn-Linux.zip` | Linux (PengVIn) | 14.295.264 B | `7b9b64689bb7c93dfc510d9d2d0d32b6cdce342f76535cb9951fa0f02307a4de` |
-| `libgta6_tr.so` (`v3.7.0`) | Linux x86_64 (`glibc 2.34`) | 402.648 B | `d06a15a1267fc463e66d0e67ca23f6624373d8cce34ceeeec92887369e7efb25` |
+| `GTA6-Turkce-Yama.zip` | Windows (Tek DLL) | 13.519.239 B | `3b22355bc5b828fcf67a99c180530616cdfa4cc41e570047a61e4c72aa1c1aa2` |
+| `gta6_tr.dll` (`v3.7.1`) | Windows x64 | 26.424.832 B | `ec25ca783ae0c5d032989ad17bae23b8063210010973a925dbcdfcbbc94ea38b` |
+| `GTA6-Turkce-Yama-PengVIn-Linux.zip` | Linux (PengVIn) | 14.297.332 B | `2ec6f3d083c4a90a1561c601c08a97199e318b5cb418e4adde17e39a889296c1` |
+| `libgta6_tr.so` (`v3.7.1`) | Linux x86_64 (`glibc 2.34`) | 406.496 B | `d032bbabfca11e4011d687f9e13dd416f59918646bd6f9bd219e0d2a64132c90` |
 | `gta6_tr.trbin` | Ortak Sözlük | 26.206.019 B | `17a98deba0737efd64c3ddb0aadac4695dbe0149d5200d5b252cd0f3019a1c72` |
 
 ```powershell
