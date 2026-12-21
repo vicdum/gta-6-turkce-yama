@@ -3,6 +3,7 @@
 # GTA 6 Türkçe Yama — Windows + PengVIn (Linux) İçin İlk Yerel %100 Türkçe Altyazı ve Menü
 
 [![Sürüm](https://img.shields.io/github/v/release/vicdum/gta-6-turkce-yama?label=Sürüm&color=2ea44f&style=flat-square)](../../releases/latest)
+[![Toplam İndirme](https://img.shields.io/github/downloads/vicdum/gta-6-turkce-yama/total?label=%C4%B0ndirme&color=16a34a&style=flat-square)](../../releases/latest)
 [![Yükleyici](https://img.shields.io/badge/Yükleyici-v3.7.2%20Rust%20DLL%20%2B%20.so-d97706?style=flat-square)](../../releases/latest)
 [![PengVIn](https://img.shields.io/badge/PengVIn%20Linux-İlk%20Yerel%20ABI%20v1%20Modu-0ea5e9?style=flat-square)](#pengvin-linux--yerel-so-mod-paketi)
 [![Kapsam](https://img.shields.io/badge/Satır-450.175%20Benzersiz%20(%25100)-2563eb?style=flat-square)](#çeviri-kapsamı)
