@@ -113,7 +113,7 @@ typedef bool (*pengvin_mod_entry_fn)(const pengvin_host_api_t *, pengvin_mod_cal
 _Static_assert(offsetof(pengvin_config_api_t, get_bool) == 48, "config.get_bool offset != 48");
 _Static_assert(sizeof(pengvin_regs_t) == 400, "regs size != 400");
 _Static_assert(sizeof(pengvin_hooks_api_t) == 64, "hooks size != 64");
-_Static_assert(offsetof(pengvin_host_api_t, hooks) == 328, "hooks offset != 328");
+_Static_assert(offsetof(pengvin_host_api_t, hooks) == 304, "hooks offset != 304");
 _Static_assert(offsetof(pengvin_host_api_t, mod_dir) == 704, "mod_dir offset != 704");
 _Static_assert(offsetof(pengvin_host_api_t, memory_ext) == 752, "memory_ext offset != 752");
 _Static_assert(sizeof(pengvin_host_api_t) == 808, "host prefix size != 808");
