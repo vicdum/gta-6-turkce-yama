@@ -1,7 +1,7 @@
 name = "GTA VI Türkçe Yama"
-version = "1.1.2"
+version = "1.2.0"
 author = "vicdum"
-description = "GTA VI için %100 Türkçe yama (450.000+ satır, yerel Linux/PengVIn bellek yamalaması)."
+description = "GTA VI için %100 Türkçe yama (575.000+ oyun girdisi / 450.000+ benzersiz satır, hibrit 0ms CText::Get kancası + PRD0)."
 library = "libgta6_tr.so"
 enabled = true
 abi = "1.0"

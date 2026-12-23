@@ -1,6 +1,6 @@
 [package]
 name = "gta6_tr"
-version = "3.7.2"
+version = "4.0.0"
 edition = "2021"
 description = "Open-source runtime Turkish localization loader (Windows .dll/.asi & Linux PengVIn .so) for Grand Theft Auto VI"
 license = "MIT"

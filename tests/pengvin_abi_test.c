@@ -44,6 +44,29 @@ typedef struct {
 } pengvin_memory_api_t;
 
 typedef struct {
+    uint64_t xmm[16][2];
+    uint64_t rsp, r15, r14, r13, r12, rbp, rdi, rsi, rbx;
+    uint64_t r11, r10, r9, r8, rdx, rcx, rax, flags, ret;
+} pengvin_regs_t;
+
+typedef void (*pengvin_hook_cb_fn)(uintptr_t user, pengvin_regs_t *regs);
+
+typedef struct {
+    uintptr_t ctx;
+    bool (*stage_patch)(uintptr_t, uintptr_t, const uint8_t *, const uint8_t *, size_t);
+    bool (*stage_entry)(
+        uintptr_t ctx, uintptr_t addr, const uint8_t *expected, size_t expected_len,
+        pengvin_hook_cb_fn before, pengvin_hook_cb_fn after, uintptr_t user, const uint64_t *gate);
+    uintptr_t stage_call;
+    bool (*install_detour)(
+        uintptr_t ctx, uintptr_t target, const uint8_t *expected, size_t expected_len,
+        uintptr_t detour, uintptr_t *out_trampoline);
+    bool (*remove_detour)(uintptr_t ctx, uintptr_t target);
+    uintptr_t trampoline_for;
+    uintptr_t alloc_near_stub;
+} pengvin_hooks_api_t;
+
+typedef struct {
     uintptr_t ctx;
     bool (*run_guarded)(uintptr_t ctx, pengvin_guarded_fn fn, uintptr_t arg, uint32_t *out_sig, uintptr_t *out_addr);
     uintptr_t _rest[5];
@@ -64,7 +87,7 @@ typedef struct {
     pengvin_config_api_t config;
     uintptr_t natives[5];
     pengvin_memory_api_t memory;
-    uintptr_t hooks[8];
+    pengvin_hooks_api_t hooks;
     uintptr_t input[9];
     uintptr_t audio[22];
     uintptr_t events[4];
@@ -88,6 +111,9 @@ typedef struct {
 typedef bool (*pengvin_mod_entry_fn)(const pengvin_host_api_t *, pengvin_mod_callbacks_t *);
 
 _Static_assert(offsetof(pengvin_config_api_t, get_bool) == 48, "config.get_bool offset != 48");
+_Static_assert(sizeof(pengvin_regs_t) == 400, "regs size != 400");
+_Static_assert(sizeof(pengvin_hooks_api_t) == 64, "hooks size != 64");
+_Static_assert(offsetof(pengvin_host_api_t, hooks) == 328, "hooks offset != 328");
 _Static_assert(offsetof(pengvin_host_api_t, mod_dir) == 704, "mod_dir offset != 704");
 _Static_assert(offsetof(pengvin_host_api_t, memory_ext) == 752, "memory_ext offset != 752");
 _Static_assert(sizeof(pengvin_host_api_t) == 808, "host prefix size != 808");
@@ -109,6 +135,12 @@ static void sig_handler(int sig, siginfo_t *info, void *uctx) {
 }
 
 static int g_logs = 0, g_toasts = 0, g_cfgs = 0;
+static pengvin_config_bool_fn g_cfg_cb = NULL;
+static uintptr_t g_cfg_user = 0;
+static uintptr_t g_mock_ctext_addr = 0;
+static uintptr_t g_hooked_addr = 0;
+static pengvin_hook_cb_fn g_hook_after = NULL;
+static uintptr_t g_hook_user = 0;
 
 static void host_log(uintptr_t ctx, uint8_t lvl, pengvin_utf8_t msg) {
     (void)ctx;
@@ -126,12 +158,34 @@ static pengvin_config_id_t host_reg_bool(
     uintptr_t ctx, pengvin_utf8_t key, pengvin_utf8_t label, pengvin_utf8_t desc,
     bool def, pengvin_config_bool_fn cb, uintptr_t user
 ) {
-    (void)ctx; (void)desc; (void)cb; (void)user;
+    (void)ctx; (void)desc;
     g_cfgs++;
+    g_cfg_cb = cb;
+    g_cfg_user = user;
     printf("[CFG] %.*s = %d (%.*s)\n",
            (int)key.len, (const char *)key.data, (int)def,
            (int)label.len, (const char *)label.data);
     return 1;
+}
+
+static uintptr_t host_find_pattern(uintptr_t start, size_t len, pengvin_utf8_t pattern) {
+    (void)pattern;
+    if (g_mock_ctext_addr >= start && g_mock_ctext_addr + 34 <= start + len) {
+        return g_mock_ctext_addr + 7; /* body starts at +7 */
+    }
+    return 0;
+}
+
+static bool host_stage_entry(
+    uintptr_t ctx, uintptr_t addr, const uint8_t *expected, size_t expected_len,
+    pengvin_hook_cb_fn before, pengvin_hook_cb_fn after, uintptr_t user, const uint64_t *gate
+) {
+    (void)ctx; (void)expected; (void)expected_len; (void)before; (void)gate;
+    g_hooked_addr = addr;
+    g_hook_after = after;
+    g_hook_user = user;
+    printf("[HOOK] stage_entry registered @ 0x%lx (after=%p)\n", (unsigned long)addr, (void *)after);
+    return true;
 }
 
 static bool host_get_bool(uintptr_t ctx, pengvin_config_id_t id) {
@@ -290,10 +344,27 @@ int main(int argc, char **argv) {
     pengvin_mod_entry_fn entry = (pengvin_mod_entry_fn)dlsym(so, PENGVIN_MOD_ENTRY_SYMBOL);
     assert(entry != NULL);
 
+    /* 4. Mock title image with CText::Get prologue + body bytes (even with an E9 hook at 0..7) */
+    uint8_t *mock_title = mmap(NULL, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    assert(mock_title != MAP_FAILED);
+    static const uint8_t ctext_bytes[34] = {
+        /* 0..7: simulated existing pengvin_menu E9 hook + 2x NOP */
+        0xE9, 0x11, 0x22, 0x33, 0x44, 0x90, 0x90,
+        /* 7..13: xor r9d, r9d; xor esi, esi; call rel32 */
+        0x45, 0x31, 0xC9, 0x31, 0xF6, 0xE8, 0xAA, 0xBB, 0xCC, 0xDD,
+        /* 17..34: test rax, rax; jz +0x29; lea rbx,[rsp+0x20]; mov rdi,rcx; mov rcx,rbx; call */
+        0x48, 0x85, 0xC0, 0x74, 0x29, 0x48, 0x8D, 0x5C, 0x24, 0x20,
+        0x48, 0x89, 0xC7, 0x48, 0x89, 0xD9, 0xE8
+    };
+    memcpy(mock_title + 0x200, ctext_bytes, sizeof(ctext_bytes));
+    g_mock_ctext_addr = (uintptr_t)(mock_title + 0x200);
+
     pengvin_host_api_t host;
     memset(&host, 0, sizeof(host));
     host.abi_version = PENGVIN_MOD_ABI_VERSION;
     host.size = (uint32_t)sizeof(pengvin_host_api_t);
+    host.title_base = (uintptr_t)mock_title;
+    host.title_image_size = 0x4000;
     host.mod_id = UTF8_LIT("gta6-turkce-yama");
     host.data_dir = UTF8_LIT("/tmp/gta6_tr_ci_test");
     host.mod_dir = UTF8_LIT("/tmp/gta6_tr_ci_test");
@@ -303,6 +374,8 @@ int main(int argc, char **argv) {
     host.config.get_bool = host_get_bool;
     host.memory.read = host_read;
     host.memory.write = host_write;
+    host.memory.find_pattern = host_find_pattern;
+    host.hooks.stage_entry = host_stage_entry;
     host.memory_ext.run_guarded = host_run_guarded;
 
     pengvin_mod_callbacks_t cbs;
@@ -311,6 +384,7 @@ int main(int argc, char **argv) {
 
     assert(entry(&host, &cbs));
     assert(cbs.shutdown != NULL);
+    assert(g_hooked_addr == g_mock_ctext_addr && g_hook_after != NULL);
 
     for (int t = 0; t < 60; t++) {
         uint64_t p0 = 0, p1 = 0, p2 = 0;
@@ -347,6 +421,36 @@ int main(int argc, char **argv) {
         printf("  [coal] '%s' -> '%s' (in_place=%d)\n", origs[i], got, (uintptr_t)p == str_ptrs_coal[i]);
         assert(strcmp(got, expect[i]) == 0);
     }
+
+    printf("Checking 0ms CText::Get stage_entry after-hook:\n");
+    for (int i = 0; i < 4; i++) {
+        pengvin_regs_t regs;
+        memset(&regs, 0, sizeof(regs));
+        regs.rax = (uint64_t)(uintptr_t)origs[i];
+        g_hook_after(g_hook_user, &regs);
+        const char *got = (const char *)(uintptr_t)regs.rax;
+        printf("  [hook] '%s' -> '%s'\n", origs[i], got);
+        assert(strcmp(got, expect[i]) == 0);
+    }
+    /* Verify live enabled=false toggle disables hook immediately and enabled=true restores it */
+    assert(g_cfg_cb != NULL);
+    g_cfg_cb(g_cfg_user, 1, false);
+    {
+        pengvin_regs_t regs;
+        memset(&regs, 0, sizeof(regs));
+        regs.rax = (uint64_t)(uintptr_t)"Settings";
+        g_hook_after(g_hook_user, &regs);
+        assert(strcmp((const char *)(uintptr_t)regs.rax, "Settings") == 0);
+    }
+    g_cfg_cb(g_cfg_user, 1, true);
+    {
+        pengvin_regs_t regs;
+        memset(&regs, 0, sizeof(regs));
+        regs.rax = (uint64_t)(uintptr_t)"Settings";
+        g_hook_after(g_hook_user, &regs);
+        assert(strcmp((const char *)(uintptr_t)regs.rax, "Ayarlar") == 0);
+    }
+    printf("  [hook] toggle off/on verified!\n");
 
     cbs.shutdown(cbs.user);
     assert(g_logs >= 3 && g_toasts == 1 && g_cfgs == 1);

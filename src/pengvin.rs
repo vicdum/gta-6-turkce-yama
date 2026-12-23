@@ -19,7 +19,7 @@ use std::io::{BufRead, BufReader};
 use std::mem::size_of;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -57,8 +57,9 @@ fn get_so_dir() -> Option<PathBuf> {
 }
 
 use crate::tr::{
-    HotZones, LogSink, MemAccess, Prd0Sig, RwRegion, TranslationTable, LOADER_VERSION,
-    MAX_MAPPED_SCAN_SIZE, PRD0_MAGIC_AND_VER, recheck_tracked_slots, try_patch_live_prd0,
+    HotZones, LogSink, MemAccess, Prd0Sig, RwRegion, TranslationTable, CTEXT_GET_BODY_PATTERN,
+    CTEXT_GET_DEFAULT_RVA, LOADER_VERSION, MAX_MAPPED_SCAN_SIZE, PRD0_MAGIC_AND_VER,
+    matches_ctext_get_body, recheck_tracked_slots, try_patch_live_prd0,
 };
 
 const PENGVIN_MOD_ABI_VERSION: u32 = 1;
@@ -142,6 +143,78 @@ pub struct PengvinMemoryExtApi {
     pub _rest: [usize; 5],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PengvinRegs {
+    pub xmm: [[u64; 2]; 16],
+    pub rsp: u64,
+    pub r15: u64,
+    pub r14: u64,
+    pub r13: u64,
+    pub r12: u64,
+    pub rbp: u64,
+    pub rdi: u64,
+    pub rsi: u64,
+    pub rbx: u64,
+    pub r11: u64,
+    pub r10: u64,
+    pub r9: u64,
+    pub r8: u64,
+    pub rdx: u64,
+    pub rcx: u64,
+    pub rax: u64,
+    pub flags: u64,
+    pub ret: u64,
+}
+
+type PengvinHookCb = unsafe extern "C" fn(user: usize, regs: *mut PengvinRegs);
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PengvinHooksApi {
+    pub ctx: usize,
+    pub stage_patch: Option<
+        unsafe extern "C" fn(usize, usize, *const u8, *const u8, usize) -> bool,
+    >,
+    pub stage_entry: Option<
+        unsafe extern "C" fn(
+            ctx: usize,
+            addr: usize,
+            expected: *const u8,
+            expected_len: usize,
+            before: Option<PengvinHookCb>,
+            after: Option<PengvinHookCb>,
+            user: usize,
+            gate: *const u64,
+        ) -> bool,
+    >,
+    pub stage_call: Option<
+        unsafe extern "C" fn(
+            usize,
+            usize,
+            usize,
+            Option<PengvinHookCb>,
+            Option<PengvinHookCb>,
+            usize,
+            *const u64,
+            bool,
+        ) -> bool,
+    >,
+    pub install_detour: Option<
+        unsafe extern "C" fn(
+            ctx: usize,
+            target: usize,
+            expected: *const u8,
+            expected_len: usize,
+            detour: usize,
+            out_trampoline: *mut usize,
+        ) -> bool,
+    >,
+    pub remove_detour: Option<unsafe extern "C" fn(ctx: usize, target: usize) -> bool>,
+    pub trampoline_for: Option<unsafe extern "C" fn(addr: usize) -> usize>,
+    pub alloc_near_stub: Option<unsafe extern "C" fn(code: *const u8, len: usize) -> usize>,
+}
+
 /// Prefix of `pengvin_host_api_t` up through ABI v1.1 `memory_ext` (exact offsets verified below).
 #[repr(C)]
 pub struct PengvinHostApi {
@@ -159,7 +232,7 @@ pub struct PengvinHostApi {
     pub config: PengvinConfigApi,
     pub natives: [usize; 5],
     pub memory: PengvinMemoryApi,
-    pub hooks: [usize; 8],
+    pub hooks: PengvinHooksApi,
     pub input: [usize; 9],
     pub audio: [usize; 22],
     pub events: [usize; 4],
@@ -206,6 +279,8 @@ const _: () = {
     assert!(size_of::<PengvinUtf8>() == 16);
     assert!(size_of::<PengvinConfigApi>() == 112);
     assert!(size_of::<PengvinMemoryApi>() == 56);
+    assert!(size_of::<PengvinHooksApi>() == 64);
+    assert!(size_of::<PengvinRegs>() == 400);
     assert!(size_of::<PengvinMemoryExtApi>() == 56);
     assert!(size_of::<PengvinModCallbacks>() == 64);
     assert!(size_of::<PengvinHostApi>() == ABI_V1_1_MEM_EXT_END);
@@ -329,14 +404,61 @@ impl MemAccess for PengvinMem {
     // write notifier always sees string updates cleanly.
 }
 
+static CTEXT_TABLE: AtomicPtr<TranslationTable> = AtomicPtr::new(std::ptr::null_mut());
+static CTEXT_ENABLED: AtomicBool = AtomicBool::new(true);
+static CTEXT_ORIG: AtomicUsize = AtomicUsize::new(0);
+static CTEXT_HITS: AtomicU64 = AtomicU64::new(0);
+
+unsafe extern "C" fn ctext_after_cb(_user: usize, regs: *mut PengvinRegs) {
+    if regs.is_null() || !CTEXT_ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    let table_ptr = CTEXT_TABLE.load(Ordering::Acquire);
+    if table_ptr.is_null() {
+        return;
+    }
+    let ptr = (*regs).rax as *const u8;
+    if !ptr.is_null() {
+        if let Some(tr_ptr) = (*table_ptr).translate_cstr_ptr(ptr) {
+            (*regs).rax = tr_ptr as u64;
+            CTEXT_HITS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+unsafe extern "win64" fn ctext_win64_detour(rcx: usize, rdx: usize, r8: usize) -> *const u8 {
+    let orig_addr = CTEXT_ORIG.load(Ordering::Acquire);
+    if orig_addr == 0 {
+        return std::ptr::null();
+    }
+    let orig: unsafe extern "win64" fn(usize, usize, usize) -> *const u8 =
+        std::mem::transmute(orig_addr);
+    let ptr = orig(rcx, rdx, r8);
+    if !CTEXT_ENABLED.load(Ordering::Relaxed) || ptr.is_null() {
+        return ptr;
+    }
+    let table_ptr = CTEXT_TABLE.load(Ordering::Acquire);
+    if !table_ptr.is_null() {
+        if let Some(tr_ptr) = (*table_ptr).translate_cstr_ptr(ptr) {
+            CTEXT_HITS.fetch_add(1, Ordering::Relaxed);
+            return tr_ptr;
+        }
+    }
+    ptr
+}
+
 struct SharedState {
     stop: AtomicBool,
     enabled: AtomicBool,
+    detour_ctx: usize,
+    detour_target: usize,
+    remove_detour: Option<unsafe extern "C" fn(usize, usize) -> bool>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 unsafe extern "C" fn on_enabled_change(user: usize, _id: u32, value: bool) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
+        CTEXT_ENABLED.store(value, Ordering::Relaxed);
         if user != 0 {
             let state = &*(user as *const SharedState);
             state.enabled.store(value, Ordering::Relaxed);
@@ -346,10 +468,16 @@ unsafe extern "C" fn on_enabled_change(user: usize, _id: u32, value: bool) {
 
 unsafe extern "C" fn on_shutdown(user: usize) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
+        CTEXT_ENABLED.store(false, Ordering::SeqCst);
         if user == 0 {
             return;
         }
         let state = Arc::from_raw(user as *const SharedState);
+        if state.detour_target != 0 {
+            if let Some(rm) = state.remove_detour {
+                let _ = rm(state.detour_ctx, state.detour_target);
+            }
+        }
         state.stop.store(true, Ordering::SeqCst);
         let handle = state.worker.lock().ok().and_then(|mut g| g.take());
         if let Some(h) = handle {
@@ -812,24 +940,34 @@ fn worker_loop(
     log: PengvinLog,
     mem: PengvinMem,
     dirs: Vec<PathBuf>,
+    hook_desc: Option<String>,
 ) {
+    let hook_active = hook_desc.is_some();
     log.log(&format!(
-        "gta6_tr v{} loaded for PengVIn (Linux native, guarded={})",
+        "gta6_tr v{} loaded for PengVIn (Linux native, guarded={}, hook={})",
         LOADER_VERSION,
-        mem.run_guarded_fn.is_some()
+        mem.run_guarded_fn.is_some(),
+        hook_desc.as_deref().unwrap_or("prd0-fallback")
     ));
 
-    let table = TranslationTable::load(&dirs, &log);
+    let table: &'static TranslationTable = Box::leak(Box::new(TranslationTable::load(&dirs, &log)));
     if table.map.is_empty() {
         log.log("[STOP] No translations found (.trbin / *_tr.tsv / *_tr.json). Exiting.");
         return;
     }
 
+    // Publish table to the 0ms CText::Get hook immediately!
+    CTEXT_TABLE.store(
+        table as *const TranslationTable as *mut TranslationTable,
+        Ordering::Release,
+    );
+
     log.toast(
         &format!(
-            "GTA VI Türkçe Yama v{} aktif ({} satır)",
+            "GTA VI Türkçe Yama v{} aktif ({} satır{})",
             LOADER_VERSION,
-            table.map.len()
+            table.map.len(),
+            if hook_active { ", 0ms hook" } else { "" }
         ),
         4000,
     );
@@ -844,6 +982,7 @@ fn worker_loop(
     };
     let mut cached_regions: Vec<RwRegion> = Vec::new();
     let mut cold_cursor: usize = 0x10000;
+    let mut hook_logged_hits = 0u64;
 
     let fast_test = std::env::var("GTA6_TR_FAST_SCAN").is_ok();
     if !fast_test {
@@ -863,7 +1002,18 @@ fn worker_loop(
             continue;
         }
 
-        let (reused, reused_patched) = recheck_tracked_slots(&mem, &table, &mut tracked, &log);
+        if hook_active {
+            let hits = CTEXT_HITS.load(Ordering::Relaxed);
+            if (hook_logged_hits == 0 && hits > 0)
+                || (hook_logged_hits < 1000 && hits >= 1000)
+                || (hook_logged_hits < 10000 && hits >= 10000)
+            {
+                hook_logged_hits = hits;
+                log.log(&format!("[HOOK] CText::Get live translations: {} hits", hits));
+            }
+        }
+
+        let (reused, reused_patched) = recheck_tracked_slots(&mem, table, &mut tracked, &log);
         if reused > 0 {
             log.log(&format!(
                 "[FAST-RECHECK] reused PRD0s={}, patched={}, tracked={}",
@@ -895,7 +1045,7 @@ fn worker_loop(
                     1,
                     false,
                     &state.stop,
-                    &table,
+                    table,
                     &mut tracked,
                     &mut hot,
                     &mut scan_buf,
@@ -921,7 +1071,7 @@ fn worker_loop(
                     stride_q,
                     r.tier == 1,
                     &state.stop,
-                    &table,
+                    table,
                     &mut tracked,
                     &mut hot,
                     &mut scan_buf,
@@ -941,7 +1091,7 @@ fn worker_loop(
                 &mem,
                 &cached_regions,
                 &state.stop,
-                &table,
+                table,
                 &mut tracked,
                 &mut hot,
                 &mut scan_buf,
@@ -954,7 +1104,7 @@ fn worker_loop(
                     &cached_regions,
                     &mut seen_regions,
                     &state.stop,
-                    &table,
+                    table,
                     &mut tracked,
                     &mut hot,
                     &mut cold_cursor,
@@ -986,7 +1136,7 @@ fn worker_loop(
                 }
             }
             log.log(&format!(
-                "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_gigs={}, regions={} (t0={}/{}MB, drm={}/{}MB, total={}MB), ms={}",
+                "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_gigs={}, regions={} (t0={}/{}MB, drm={}/{}MB, total={}MB), hook={}, ms={}",
                 pass,
                 found,
                 patched,
@@ -998,6 +1148,7 @@ fn worker_loop(
                 t1_cnt,
                 t1_bytes >> 20,
                 total_bytes >> 20,
+                hook_active,
                 elapsed_ms
             ));
         }
@@ -1012,7 +1163,9 @@ fn worker_loop(
 
         tick = tick.wrapping_add(1);
         let sleep_ms = if hot.is_empty() {
-            200
+            if hook_active { 500 } else { 200 }
+        } else if hook_active {
+            250
         } else if elapsed_ms >= 40 {
             (elapsed_ms * 2).min(250)
         } else {
@@ -1084,9 +1237,86 @@ pub unsafe extern "C" fn pengvin_mod_entry(
             }
         }
 
+        // Locate & hook `CText::Get` during pre-boot init (`stage_entry` chains cleanly with
+        // PengVIn's own hooks; falls back to `install_detour`, and ultimately to our PRD0 scanner).
+        let mut hook_desc: Option<String> = None;
+        let mut detour_target = 0usize;
+        if std::env::var("GTA6_TR_NO_HOOK").is_err() && h.title_base >= 0x1_0000 {
+            let mut ctext_addr = 0usize;
+            let mut hdr = [0u8; 40];
+            let fast_cand = h.title_base.saturating_add(CTEXT_GET_DEFAULT_RVA);
+            if read_fn(fast_cand, hdr.as_mut_ptr(), hdr.len()) && matches_ctext_get_body(&hdr) {
+                ctext_addr = fast_cand;
+            } else if let Some(find_pat) = h.memory.find_pattern {
+                if h.title_image_size > 0x1000 {
+                    let hit = find_pat(
+                        h.title_base,
+                        h.title_image_size as usize,
+                        PengvinUtf8::from_str(CTEXT_GET_BODY_PATTERN),
+                    );
+                    if hit >= h.title_base + 7 {
+                        let cand = hit - 7;
+                        if read_fn(cand, hdr.as_mut_ptr(), hdr.len()) && matches_ctext_get_body(&hdr)
+                        {
+                            ctext_addr = cand;
+                        }
+                    }
+                }
+            }
+
+            if ctext_addr != 0 {
+                let mut hooked = false;
+                if let Some(stage_entry) = h.hooks.stage_entry {
+                    if stage_entry(
+                        h.hooks.ctx,
+                        ctext_addr,
+                        std::ptr::null(),
+                        0,
+                        None,
+                        Some(ctext_after_cb),
+                        0,
+                        std::ptr::null(),
+                    ) || stage_entry(
+                        h.hooks.ctx,
+                        ctext_addr,
+                        hdr.as_ptr(),
+                        7,
+                        None,
+                        Some(ctext_after_cb),
+                        0,
+                        std::ptr::null(),
+                    ) {
+                        hooked = true;
+                        hook_desc = Some(format!("stage_entry@0x{:x}", ctext_addr));
+                    }
+                }
+                if !hooked {
+                    if let Some(install_detour) = h.hooks.install_detour {
+                        let mut out_tramp = 0usize;
+                        if install_detour(
+                            h.hooks.ctx,
+                            ctext_addr,
+                            std::ptr::null(),
+                            0,
+                            ctext_win64_detour as *const () as usize,
+                            &mut out_tramp,
+                        ) && out_tramp != 0
+                        {
+                            CTEXT_ORIG.store(out_tramp, Ordering::Release);
+                            detour_target = ctext_addr;
+                            hook_desc = Some(format!("detour@0x{:x}", ctext_addr));
+                        }
+                    }
+                }
+            }
+        }
+
         let state = Arc::new(SharedState {
             stop: AtomicBool::new(false),
             enabled: AtomicBool::new(true),
+            detour_ctx: h.hooks.ctx,
+            detour_target,
+            remove_detour: h.hooks.remove_detour,
             worker: Mutex::new(None),
         });
 
@@ -1104,9 +1334,9 @@ pub unsafe extern "C" fn pengvin_mod_entry(
             );
             if cfg_id != 0 {
                 if let Some(get_bool) = h.config.get_bool {
-                    state
-                        .enabled
-                        .store(get_bool(h.config.ctx, cfg_id), Ordering::Relaxed);
+                    let initial = get_bool(h.config.ctx, cfg_id);
+                    state.enabled.store(initial, Ordering::Relaxed);
+                    CTEXT_ENABLED.store(initial, Ordering::Relaxed);
                 }
             }
         }
@@ -1116,7 +1346,7 @@ pub unsafe extern "C" fn pengvin_mod_entry(
             .name("gta6-tr-pengvin".to_string())
             .spawn(move || {
                 let _ = catch_unwind(AssertUnwindSafe(|| {
-                    worker_loop(worker_state, log, mem, dirs);
+                    worker_loop(worker_state, log, mem, dirs, hook_desc);
                 }));
             })
         {

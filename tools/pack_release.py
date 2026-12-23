@@ -36,7 +36,7 @@ PortWatch üzerinden tek tıkla kurduğunuzda `gta6_tr.dll` otomatik olarak seç
    - **VIctory:** `%LOCALAPPDATA%\\victory\\mods`
    - **ViceHook / ASI yükleyici:** Gerekirse `gta6_tr.dll` dosyasının adını `gta6_tr.asi` yapın.
 3. Bu ZIP içindeki **TEK dosyayı** doğrudan `mods` klasörüne atın:
-   - `gta6_tr.dll` *(448.961 satır Türkçe çeviri dosyanın içine gömülüdür, ek dosya gerekmez)*
+   - `gta6_tr.dll` *(575.000+ oyun girdisi / 450.175+ benzersiz satır Türkçe çeviri dosyanın içine gömülüdür, ek dosya gerekmez)*
 4. Başlatıcıda Mods listesini yenileyip `gta6_tr.dll` modunu etkinleştirin ve oyunu başlatın.
 
 ## 3. Sorun Giderme & Özelleştirme

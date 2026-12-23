@@ -1,7 +1,7 @@
-//! Platform-independent GTA VI PRD0 translation table and bulk patcher (v3.7.0).
+//! Platform-independent GTA VI hybrid CText::Get + PRD0 translation core (v4.0.0).
 //!
 //! Shared by both:
-//! - Windows native `.dll` / `.asi` loader (`src/win.rs` — VODKA, LARP, VIctory, ViceHook)
+//! - Windows native `.dll` / `.asi` loader (`src/win.rs` — VODKA, LARP, LMB, VIctory, ViceHook)
 //! - Linux native PengVIn ABI v1 `.so` mod (`src/pengvin.rs` — PengVIn)
 
 use std::collections::{HashMap, HashSet};
@@ -11,7 +11,50 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::time::Instant;
 
-pub const LOADER_VERSION: &str = "3.7.2";
+pub const LOADER_VERSION: &str = "4.0.0";
+
+/// Known `CText::Get` RVA in `game_scarlett_master.exe` (build 1.0.2.1, ImageBase `0x140000000`).
+pub const CTEXT_GET_DEFAULT_RVA: usize = 0x0375_D280;
+/// Original 7-byte prologue of `CText::Get` (`push rsi; push rdi; push rbx; sub rsp, 0x40`).
+pub const CTEXT_GET_PROLOGUE_7: [u8; 7] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40];
+/// Unique body prefix right after the 7-byte prologue (`xor r9d,r9d; xor esi,esi; call rel32`).
+const CTEXT_BODY_P1: [u8; 6] = [0x45, 0x31, 0xC9, 0x31, 0xF6, 0xE8];
+/// Unique body suffix right after the 4-byte `call rel32` displacement (offset `+17..+34`).
+const CTEXT_BODY_P2: [u8; 17] = [
+    0x48, 0x85, 0xC0, 0x74, 0x29, 0x48, 0x8D, 0x5C, 0x24, 0x20, 0x48, 0x89, 0xC7, 0x48, 0x89, 0xD9,
+    0xE8,
+];
+/// Pattern string (offset `+7..+34`) for `host->memory.find_pattern` (matches even when bytes
+/// `0..7` were already patched with an `E9 rel32` hook by `pengvin_menu` or another mod).
+#[allow(dead_code)]
+pub const CTEXT_GET_BODY_PATTERN: &str =
+    "45 31 C9 31 F6 E8 ?? ?? ?? ?? 48 85 C0 74 29 48 8D 5C 24 20 48 89 C7 48 89 D9 E8";
+
+/// Returns `true` if `bytes` (at least 34 bytes starting at function entry) matches the unique
+/// `CText::Get` body at offsets `+7..+34` (tolerant of an existing `E9` hook in `0..7`).
+#[inline]
+pub fn matches_ctext_get_body(bytes: &[u8]) -> bool {
+    bytes.len() >= 34 && bytes[7..13] == CTEXT_BODY_P1 && bytes[17..34] == CTEXT_BODY_P2
+}
+
+/// Scans an executable `.text` buffer for `CText::Get` and returns its entry offset (`pos - 7`).
+pub fn find_ctext_get_in_slice(buf: &[u8]) -> Option<usize> {
+    if buf.len() < 34 {
+        return None;
+    }
+    let last = buf.len() - 27;
+    let mut i = 7usize;
+    while i <= last {
+        if buf[i] == CTEXT_BODY_P1[0]
+            && buf[i..i + 6] == CTEXT_BODY_P1
+            && buf[i + 10..i + 27] == CTEXT_BODY_P2
+        {
+            return Some(i - 7);
+        }
+        i += 1;
+    }
+    None
+}
 
 pub const PRD0_MAGIC_AND_VER: u64 = 0x0000_007A_5052_4430; // "0DRP" + u32(0x7a)
 pub const SEC_ENTRIES: u32 = 0xA847_8889;
@@ -413,6 +456,34 @@ impl TranslationTable {
     #[inline]
     pub fn contains_ptr(&self, ptr: usize) -> bool {
         self.arena_len > 0 && ptr >= self.arena_base && ptr < self.arena_base + self.arena_len
+    }
+
+    /// Zero-allocation, single-pass C-string lookup for `CText::Get` hot-path detours.
+    ///
+    /// # Safety
+    /// `ptr` must point to a readable NUL-terminated UTF-8 C-string returned by `CText::Get`.
+    #[inline]
+    pub unsafe fn translate_cstr_ptr(&self, ptr: *const u8) -> Option<*const u8> {
+        let addr = ptr as usize;
+        if addr < 0x1_0000 || self.contains_ptr(addr) {
+            return None;
+        }
+        let mut h = FNV1A_OFFSET;
+        let mut len = 0usize;
+        while len < 4096 {
+            let b = *ptr.add(len);
+            if b == 0 {
+                break;
+            }
+            h ^= b as u64;
+            h = h.wrapping_mul(FNV1A_PRIME);
+            len += 1;
+        }
+        if len == 0 || len >= 4096 {
+            return None;
+        }
+        let &(off, _) = self.map.get(&h)?;
+        Some((self.arena_base + off) as *const u8)
     }
 }
 

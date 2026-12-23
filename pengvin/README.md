@@ -1,12 +1,13 @@
 # GTA VI Türkçe Yama (PengVIn — Yerel Linux Modu)
 
-Grand Theft Auto VI (GTA 6) için açık kaynaklı, ücretsiz ve sansürsüz **%100 Türkçe yama** (`v1.1.2` / yükleyici `v3.7.2`).
+Grand Theft Auto VI (GTA 6) için açık kaynaklı, ücretsiz ve sansürsüz **%100 Türkçe yama** (`v1.2.0` / yükleyici `v4.0.0`).
 
 ## Özellikler
 
-- **450.175 benzersiz Türkçe satır (%100 kapsam):** Ana menü, ayarlar, HUD, BuckMe, telefon uygulamaları, ana hikaye ve açık dünya altyazıları.
+- **575.000+ oyun girdisi (450.175+ benzersiz Türkçe satır — %100 kapsam):** Ana menü, ayarlar, HUD, BuckMe, telefon uygulamaları, ana hikaye ve açık dünya altyazıları.
+- **Hibrit 0 ms `CText::Get` kancası + `PRD0` güvenlik ağı:** PengVIn ABI v1 (`host->hooks.stage_entry` / `install_detour`) üzerinden oyun metin çağrılarını 0 ms anlık Türkçeleştirir; doğrudan `PRD0` okuyan bloklar için de VRAM tutarlı bellek yamalamasını korur.
 - **Yerel PengVIn ABI v1 (`.so`):** `libgta6_tr.so` doğrudan PengVIn'in yerel Linux mod API'si üzerinden çalışır (`glibc >= 2.34`, harici kütüphane gerektirmez).
-- **Sıfır dosya müdahalesi:** Oyunun `.rpf` veya çalıştırılabilir dosyalarını değiştirmez; yalnızca canlı bellekteki `PRD0` metin bloklarını `host->memory.write` üzerinden VRAM uyumlu şekilde günceller.
+- **Sıfır dosya müdahalesi:** Oyunun `.rpf` veya çalıştırılabilir dosyalarını değiştirmez.
 - **Anlık aç/kapat:** Oyun içinde **Duraklat → Ayarlar → PengVIn → Mods** menüsünden yamayı anlık olarak etkinleştirebilir veya devre dışı bırakabilirsiniz.
 
 ## Kurulum

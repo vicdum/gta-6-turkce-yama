@@ -5,19 +5,25 @@ use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crate::tr::{
-    HotZones, LogSink, MemAccess, Prd0Sig, RwRegion, TranslationTable, LOADER_VERSION,
-    MAX_MAPPED_SCAN_SIZE, PRD0_MAGIC_AND_VER, recheck_tracked_slots, try_patch_live_prd0,
+    HotZones, LogSink, MemAccess, Prd0Sig, RwRegion, TranslationTable, CTEXT_GET_DEFAULT_RVA,
+    CTEXT_GET_PROLOGUE_7, LOADER_VERSION, MAX_MAPPED_SCAN_SIZE, PRD0_MAGIC_AND_VER,
+    find_ctext_get_in_slice, matches_ctext_get_body, recheck_tracked_slots, try_patch_live_prd0,
 };
 
 const DLL_PROCESS_ATTACH: u32 = 1;
 const MEM_COMMIT: u32 = 0x1000;
+const MEM_RESERVE: u32 = 0x2000;
 const MEM_PRIVATE: u32 = 0x20000;
 const MEM_MAPPED: u32 = 0x40000;
 const PAGE_READWRITE: u32 = 0x04;
+const PAGE_EXECUTE: u32 = 0x10;
+const PAGE_EXECUTE_READ: u32 = 0x20;
+const PAGE_EXECUTE_READWRITE: u32 = 0x40;
+const PAGE_EXECUTE_WRITECOPY: u32 = 0x80;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -57,6 +63,23 @@ extern "system" {
         lpBuffer: *mut MEMORY_BASIC_INFORMATION,
         dwLength: usize,
     ) -> usize;
+    fn VirtualAlloc(
+        lpAddress: *mut c_void,
+        dwSize: usize,
+        flAllocationType: u32,
+        flProtect: u32,
+    ) -> *mut c_void;
+    fn VirtualProtect(
+        lpAddress: *mut c_void,
+        dwSize: usize,
+        flNewProtect: u32,
+        lpflOldProtect: *mut u32,
+    ) -> i32;
+    fn FlushInstructionCache(
+        hProcess: *mut c_void,
+        lpBaseAddress: *const c_void,
+        dwSize: usize,
+    ) -> i32;
     fn ReadProcessMemory(
         hProcess: *mut c_void,
         lpBaseAddress: *const c_void,
@@ -89,6 +112,220 @@ extern "C" {
 }
 
 static MODULE_HANDLE: AtomicUsize = AtomicUsize::new(0);
+static CTEXT_TABLE: AtomicPtr<TranslationTable> = AtomicPtr::new(std::ptr::null_mut());
+static CTEXT_ORIG: AtomicUsize = AtomicUsize::new(0);
+static CTEXT_HITS: AtomicU64 = AtomicU64::new(0);
+
+unsafe extern "win64" fn ctext_get_detour(rcx: usize, rdx: usize, r8: usize) -> *const u8 {
+    let orig_addr = CTEXT_ORIG.load(Ordering::Acquire);
+    if orig_addr == 0 {
+        return std::ptr::null();
+    }
+    let orig: unsafe extern "win64" fn(usize, usize, usize) -> *const u8 =
+        std::mem::transmute(orig_addr);
+    let ptr = orig(rcx, rdx, r8);
+    let table_ptr = CTEXT_TABLE.load(Ordering::Acquire);
+    if !table_ptr.is_null() && !ptr.is_null() {
+        if let Some(tr_ptr) = (*table_ptr).translate_cstr_ptr(ptr) {
+            CTEXT_HITS.fetch_add(1, Ordering::Relaxed);
+            return tr_ptr;
+        }
+    }
+    ptr
+}
+
+fn is_exec_protect(prot: u32) -> bool {
+    matches!(
+        prot & 0xFF,
+        PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY
+    )
+}
+
+fn find_ctext_get_windows(mem: &WinMem, allow_small_exec: bool) -> Option<usize> {
+    // Fast path: retail build 1.0.2.1 mapped at standard ImageBase 0x140000000.
+    let fast_addr = 0x1_4000_0000usize + CTEXT_GET_DEFAULT_RVA;
+    let mut hdr = [0u8; 40];
+    if mem.read(fast_addr, &mut hdr) && matches_ctext_get_body(&hdr) {
+        return Some(fast_addr);
+    }
+
+    // Fallback: scan committed executable regions for the unique +7..+34 body signature.
+    let min_region = if allow_small_exec {
+        0x1000
+    } else {
+        16 * 1024 * 1024
+    };
+    let mut addr: usize = 0x10000;
+    let max_addr: usize = 0x7FFF_FFFF_0000;
+    let mut mbi = MEMORY_BASIC_INFORMATION::default();
+    let mbi_size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+    let mut chunk = vec![0u8; 4 * 1024 * 1024];
+
+    while addr < max_addr {
+        let ret = unsafe { VirtualQuery(addr as *const c_void, &mut mbi, mbi_size) };
+        if ret == 0 || mbi.RegionSize == 0 {
+            break;
+        }
+        let next_addr = mbi.BaseAddress.saturating_add(mbi.RegionSize);
+        if mbi.State == MEM_COMMIT
+            && is_exec_protect(mbi.Protect)
+            && mbi.RegionSize >= min_region
+            && mbi.RegionSize <= 256 * 1024 * 1024
+        {
+            let mut off = 0usize;
+            while off < mbi.RegionSize {
+                let take = (mbi.RegionSize - off).min(chunk.len());
+                if take >= 34 && mem.read(mbi.BaseAddress + off, &mut chunk[..take]) {
+                    if let Some(rel) = find_ctext_get_in_slice(&chunk[..take]) {
+                        let cand = mbi.BaseAddress + off + rel;
+                        let mut verify = [0u8; 40];
+                        if mem.read(cand, &mut verify) && matches_ctext_get_body(&verify) {
+                            return Some(cand);
+                        }
+                    }
+                }
+                if take < chunk.len() {
+                    break;
+                }
+                off += chunk.len() - 64;
+            }
+        }
+        if next_addr <= addr {
+            break;
+        }
+        addr = next_addr;
+    }
+    None
+}
+
+unsafe fn alloc_near_rwx(target: usize) -> Option<*mut u8> {
+    const GRAN: usize = 0x10000;
+    let base_aligned = target & !(GRAN - 1);
+    let max_dist: usize = 0x6FFF_0000; // ~1.75 GiB (< 2 GiB rel32 limit)
+    let mut dist: usize = 0x0100_0000; // start 16 MiB away
+    while dist <= max_dist {
+        for cand in [
+            base_aligned.saturating_add(dist),
+            base_aligned.saturating_sub(dist),
+        ] {
+            if cand < 0x10000 {
+                continue;
+            }
+            let delta = (cand as i64).wrapping_sub((target + 5) as i64);
+            if delta < i32::MIN as i64 || delta > i32::MAX as i64 {
+                continue;
+            }
+            let p = VirtualAlloc(
+                cand as *mut c_void,
+                0x1000,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_EXECUTE_READWRITE,
+            );
+            if !p.is_null() {
+                let d2 = (p as usize as i64).wrapping_sub((target + 5) as i64);
+                if d2 >= i32::MIN as i64 && d2 <= i32::MAX as i64 {
+                    return Some(p as *mut u8);
+                }
+            }
+        }
+        dist += GRAN;
+    }
+    None
+}
+
+fn install_ctext_hook_windows(
+    mem: &WinMem,
+    target: usize,
+    table: &'static TranslationTable,
+    log: &dyn LogSink,
+) -> bool {
+    if target < 0x1_0000 || (target & 0x7) != 0 {
+        return false;
+    }
+    let mut orig = [0u8; 40];
+    if !mem.read(target, &mut orig) || !matches_ctext_get_body(&orig) {
+        return false;
+    }
+    let is_standard = orig[0..7] == CTEXT_GET_PROLOGUE_7;
+    let is_chained_e9 = orig[0] == 0xE9;
+    if !is_standard && !is_chained_e9 {
+        return false;
+    }
+
+    unsafe {
+        let Some(stub) = alloc_near_rwx(target) else {
+            return false;
+        };
+        let relay = stub as usize;
+        let tramp = relay + 32;
+
+        // Relay: FF 25 00 00 00 00 <detour_u64>
+        let mut relay_code = [0u8; 14];
+        relay_code[0..6].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
+        relay_code[6..14]
+            .copy_from_slice(&(ctext_get_detour as *const () as usize as u64).to_le_bytes());
+        std::ptr::copy_nonoverlapping(relay_code.as_ptr(), relay as *mut u8, relay_code.len());
+
+        // Trampoline: either original 7-byte prologue + jmp target+7, or chain to existing E9 target.
+        if is_standard {
+            let mut tramp_code = [0u8; 21];
+            tramp_code[0..7].copy_from_slice(&orig[0..7]);
+            tramp_code[7..13].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
+            tramp_code[13..21].copy_from_slice(&((target + 7) as u64).to_le_bytes());
+            std::ptr::copy_nonoverlapping(tramp_code.as_ptr(), tramp as *mut u8, tramp_code.len());
+        } else {
+            let prev_rel = i32::from_le_bytes([orig[1], orig[2], orig[3], orig[4]]);
+            let prev_target = (target + 5).wrapping_add(prev_rel as isize as usize);
+            let mut tramp_code = [0u8; 14];
+            tramp_code[0..6].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
+            tramp_code[6..14].copy_from_slice(&(prev_target as u64).to_le_bytes());
+            std::ptr::copy_nonoverlapping(tramp_code.as_ptr(), tramp as *mut u8, tramp_code.len());
+        }
+
+        // Publish table & trampoline BEFORE the jump goes live.
+        CTEXT_TABLE.store(table as *const TranslationTable as *mut TranslationTable, Ordering::Release);
+        CTEXT_ORIG.store(tramp, Ordering::Release);
+
+        let mut old_prot = 0u32;
+        if VirtualProtect(
+            target as *mut c_void,
+            16,
+            PAGE_EXECUTE_READWRITE,
+            &mut old_prot,
+        ) == 0
+        {
+            return false;
+        }
+
+        let rel32 = (relay as i64 - (target + 5) as i64) as i32;
+        let rb = rel32.to_le_bytes();
+        let mut patch8 = [0u8; 8];
+        patch8[0] = 0xE9;
+        patch8[1..5].copy_from_slice(&rb);
+        if is_standard {
+            patch8[5] = 0x90;
+            patch8[6] = 0x90;
+        } else {
+            patch8[5] = orig[5];
+            patch8[6] = orig[6];
+        }
+        patch8[7] = orig[7];
+        // Aligned 8-byte store on x86-64 is hardware-atomic (no torn instruction).
+        std::ptr::write_volatile(target as *mut u64, u64::from_le_bytes(patch8));
+
+        let mut dummy = 0u32;
+        let _ = VirtualProtect(target as *mut c_void, 16, old_prot, &mut dummy);
+        let _ = FlushInstructionCache(GetCurrentProcess(), target as *const c_void, 16);
+
+        log.log(&format!(
+            "[HOOK] CText::Get hooked @ 0x{:x} (relay=0x{:x}, mode={}, 0 ms instant translation active)",
+            target,
+            relay,
+            if is_standard { "inline-7B" } else { "chained-E9" }
+        ));
+        true
+    }
+}
 
 #[no_mangle]
 pub unsafe extern "system" fn DllMain(
@@ -606,9 +843,9 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
         "gta6_tr v{} loaded! ({})",
         LOADER_VERSION,
         if cfg!(has_seh_scan) {
-            "SEH instant hot-gig scanner + bulk patcher"
+            "Hybrid CText::Get 0ms hook + SEH hot-gig PRD0 fallback"
         } else {
-            "bulk patcher"
+            "Hybrid CText::Get 0ms hook + PRD0 fallback"
         }
     ));
     log.log(&format!(
@@ -617,7 +854,7 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
         affinity_desc
     ));
 
-    let table = TranslationTable::load(&[dir], &log);
+    let table: &'static TranslationTable = Box::leak(Box::new(TranslationTable::load(&[dir], &log)));
     if table.map.is_empty() {
         log.log("[STOP] No translations found (.trbin / *_tr.tsv / *_tr.json). Exiting.");
         return 0;
@@ -626,6 +863,19 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
     let mem = WinMem {
         proc_h: GetCurrentProcess(),
     };
+    let fast_test = std::env::var("GTA6_TR_FAST_SCAN").is_ok();
+    let disable_hook = std::env::var("GTA6_TR_NO_HOOK").is_ok();
+    let mut hook_active = false;
+    let mut hook_attempts = 0u32;
+    let mut hook_logged_hits = 0u64;
+
+    if !disable_hook {
+        hook_attempts += 1;
+        if let Some(ctext_addr) = find_ctext_get_windows(&mem, fast_test) {
+            hook_active = install_ctext_hook_windows(&mem, ctext_addr, table, &log);
+        }
+    }
+
     let mut tracked: HashMap<usize, Prd0Sig> = HashMap::new();
     let mut hot = HotZones::new();
     let mut seen_regions: HashMap<usize, usize> = HashMap::new();
@@ -637,7 +887,6 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
     let mut cached_regions: Vec<RwRegion> = Vec::new();
     let mut cold_cursor: usize = 0x10000;
 
-    let fast_test = std::env::var("GTA6_TR_FAST_SCAN").is_ok();
     if !fast_test {
         Sleep(500);
     }
@@ -645,7 +894,24 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
     let mut pass = 0u32;
     let mut tick = 0u32;
     loop {
-        let (reused, reused_patched) = recheck_tracked_slots(&mem, &table, &mut tracked, &log);
+        if !disable_hook && !hook_active && hook_attempts < 40 {
+            hook_attempts += 1;
+            if let Some(ctext_addr) = find_ctext_get_windows(&mem, fast_test) {
+                hook_active = install_ctext_hook_windows(&mem, ctext_addr, table, &log);
+            }
+        }
+        if hook_active {
+            let hits = CTEXT_HITS.load(Ordering::Relaxed);
+            if (hook_logged_hits == 0 && hits > 0)
+                || (hook_logged_hits < 1000 && hits >= 1000)
+                || (hook_logged_hits < 10000 && hits >= 10000)
+            {
+                hook_logged_hits = hits;
+                log.log(&format!("[HOOK] CText::Get live translations: {} hits", hits));
+            }
+        }
+
+        let (reused, reused_patched) = recheck_tracked_slots(&mem, table, &mut tracked, &log);
         if reused > 0 {
             log.log(&format!(
                 "[FAST-RECHECK] reused PRD0s={}, patched={}, tracked={}",
@@ -655,7 +921,7 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
             ));
         }
 
-        // Refresh VirtualQuery map every 12 ticks (~300 ms) or before first PRD0 discovery
+        // Refresh VirtualQuery map every 12 ticks (~300 ms, or ~3 s when hook is active)
         let refresh_regions =
             fast_test || hot.is_empty() || cached_regions.is_empty() || tick % 12 == 0;
         if refresh_regions {
@@ -670,7 +936,7 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
                 &cached_regions,
                 1,
                 false,
-                &table,
+                table,
                 &mut tracked,
                 &mut hot,
                 &mut scan_buf,
@@ -683,7 +949,7 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
                 &cached_regions,
                 stride_q,
                 false,
-                &table,
+                table,
                 &mut tracked,
                 &mut hot,
                 &mut scan_buf,
@@ -699,7 +965,7 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
             let (mut f, mut p) = scan_hot_full(
                 &mem,
                 &cached_regions,
-                &table,
+                table,
                 &mut tracked,
                 &mut hot,
                 &mut scan_buf,
@@ -711,7 +977,7 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
                     &mem,
                     &cached_regions,
                     &mut seen_regions,
-                    &table,
+                    table,
                     &mut tracked,
                     &mut hot,
                     &mut cold_cursor,
@@ -727,12 +993,13 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
 
         if found > 0 || pass == 1 {
             log.log(&format!(
-                "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_gigs={}, ms={}",
+                "[SCAN #{}] new/updated PRD0s={}, patched={}, tracked={}, hot_gigs={}, hook={}, ms={}",
                 pass,
                 found,
                 patched,
                 tracked.len(),
                 hot.gigs.len(),
+                hook_active,
                 scan_t0.elapsed().as_millis()
             ));
         }
@@ -746,7 +1013,15 @@ unsafe extern "system" fn worker_thread(_param: *mut c_void) -> u32 {
         }
 
         tick = tick.wrapping_add(1);
-        Sleep(if hot.is_empty() { 200 } else { 25 });
+        // When CText::Get hook is active, PRD0 scanner acts as a low-overhead safety net (250 ms).
+        let sleep_ms = if hot.is_empty() {
+            200
+        } else if hook_active {
+            250
+        } else {
+            25
+        };
+        Sleep(sleep_ms);
     }
     0
 }
